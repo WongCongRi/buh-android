@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    White "b." on a transparent background (requirements 2.1 / 2.2), converted from
+    public/icon.svg (512x512 viewBox). Scaled into the 66dp adaptive-icon safe zone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.14"
+        android:scaleY="0.14"
+        android:translateX="18.16"
+        android:translateY="18.16">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M 46 296.16 V 116.03 A 49.07 48.91 0 0 1 144.15 116.03 V 171.17 C 161.31 159.97 189.74 150.96 215.52 150.96 C 297.01 150.96 356.02 213.1 356.02 289.67 C 356.02 374.21 286.93 442.82 201.81 442.82 C 115.8 442.82 46 377.12 46 296.16 Z M 140.47 296.09 A 65.94 63.12 0 1 0 272.35 296.09 A 65.94 63.12 0 1 0 140.47 296.09 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 368.98 397.16 A 48.51 47.72 0 1 0 466 397.16 A 48.51 47.72 0 1 0 368.98 397.16 Z" />
+    </group>
+</vector>

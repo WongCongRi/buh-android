@@ -1,0 +1,83 @@
+package studio.ai.buh
+
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.Color
+import android.graphics.drawable.Icon
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import studio.ai.buh.state.BuhViewModel
+import studio.ai.buh.ui.shell.AppShell
+import studio.ai.buh.ui.theme.BuhTheme
+
+class MainActivity : ComponentActivity() {
+    private val vm: BuhViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        publishLauncherShortcuts()
+        if (savedInstanceState == null) handleIntent(intent)
+
+        setContent {
+            val state by vm.state.collectAsStateWithLifecycle()
+            DisposableEffect(state.isDark) {
+                // The app's dark mode is a manual toggle (not the system theme), so set bar icons explicitly.
+                val style = if (state.isDark) SystemBarStyle.dark(Color.TRANSPARENT)
+                else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose { }
+            }
+            BuhTheme(state.decisions.visualStyle, state.isDark, state.decisions.accentColor) {
+                AppShell(state, vm, onExit = { finish() })
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.refreshToday()
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        vm.handleShortcut(intent?.getStringExtra(EXTRA_SHORTCUT))
+    }
+
+    /** New Task / New Note / New Event launcher shortcuts with the web app's 192px icons. */
+    private fun publishLauncherShortcuts() {
+        val sm = getSystemService(ShortcutManager::class.java) ?: return
+        fun shortcut(id: String, label: String, icon: Int): ShortcutInfo =
+            ShortcutInfo.Builder(this, id)
+                .setShortLabel(label)
+                .setIcon(Icon.createWithResource(this, icon))
+                .setIntent(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(Intent.ACTION_VIEW)
+                        .putExtra(EXTRA_SHORTCUT, id),
+                )
+                .build()
+        runCatching {
+            sm.dynamicShortcuts = listOf(
+                shortcut("new-task", "New Task", R.drawable.shortcut_task),
+                shortcut("new-note", "New Note", R.drawable.shortcut_note),
+                shortcut("new-event", "New Event", R.drawable.shortcut_event),
+            )
+        }
+    }
+
+    companion object {
+        const val EXTRA_SHORTCUT = "shortcut"
+    }
+}

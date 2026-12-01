@@ -1,0 +1,99 @@
+package studio.ai.buh.ui.icons
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/**
+ * The web app uses lucide-react (24x24, stroke 2, round caps/joins, no fill).
+ * These are the same path definitions so icons match the screenshots.
+ * Icon tint is applied by the Icon composable, so the stroke colour here is irrelevant.
+ */
+object Lucide {
+    private fun circle(cx: Float, cy: Float, r: Float) =
+        "M${cx - r} ${cy}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0"
+
+    private fun rect(x: Float, y: Float, w: Float, h: Float, rx: Float): String {
+        val iw = w - 2 * rx
+        val ih = h - 2 * rx
+        return "M${x + rx} ${y}h${iw}a$rx $rx 0 0 1 $rx ${rx}v${ih}a$rx $rx 0 0 1 ${-rx} ${rx}" +
+            "h${-iw}a$rx $rx 0 0 1 ${-rx} ${-rx}v${-ih}a$rx $rx 0 0 1 $rx ${-rx}z"
+    }
+
+    fun build(name: String, paths: List<String>, strokeWidth: Float = 2f): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            for (d in paths) {
+                addPath(
+                    pathData = addPathNodes(d),
+                    fill = null,
+                    stroke = SolidColor(Color.Black),
+                    strokeLineWidth = strokeWidth,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()
+
+    private val dashboardPaths = listOf(rect(3f, 3f, 7f, 9f, 1f), rect(14f, 3f, 7f, 5f, 1f), rect(14f, 12f, 7f, 9f, 1f), rect(3f, 16f, 7f, 5f, 1f))
+    private val helpPaths = listOf(circle(12f, 12f, 10f), "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01")
+
+    val LayoutDashboard = build("LayoutDashboard", dashboardPaths)
+    val Inbox = build(
+        "Inbox",
+        listOf(
+            "M22 12h-6l-2 3h-4l-2-3H2",
+            "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+        ),
+    )
+    val SquareCheckBig = build(
+        "SquareCheckBig",
+        listOf("M21 10.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.5", "m9 11 3 3L22 4"),
+    )
+    val CircleHelp = build("CircleHelp", helpPaths)
+
+    /** Lookup tab uses a thinner stroke: 1.9 in the bottom bar, 1.85 in the rail. */
+    val CircleHelpBar = build("CircleHelpBar", helpPaths, 1.9f)
+    val CircleHelpRail = build("CircleHelpRail", helpPaths, 1.85f)
+
+    val FileText = build(
+        "FileText",
+        listOf(
+            "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
+            "M14 2v4a2 2 0 0 0 2 2h4",
+            "M10 9H8",
+            "M16 13H8",
+            "M16 17H8",
+        ),
+    )
+    val Settings = build(
+        "Settings",
+        listOf(
+            "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z",
+            circle(12f, 12f, 3f),
+        ),
+    )
+    val Search = build("Search", listOf(circle(11f, 11f, 8f), "m21 21-4.3-4.3"))
+    val Plus = build("Plus", listOf("M5 12h14", "M12 5v14"))
+    val ChevronRight = build("ChevronRight", listOf("m9 18 6-6-6-6"))
+    val ChevronLeft = build("ChevronLeft", listOf("m15 18-6-6 6-6"))
+    val ChevronDown = build("ChevronDown", listOf("m6 9 6 6 6-6"))
+    val Bell = build("Bell", listOf("M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.94 1.94 0 0 0 3.4 0"))
+    val Repeat = build("Repeat", listOf("m17 2 4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "m7 22-4-4 4-4", "M21 13v1a4 4 0 0 1-4 4H3"))
+    val CalendarPlus = build(
+        "CalendarPlus",
+        listOf("M8 2v4", "M16 2v4", "M21 13V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8", "M3 10h18", "M16 19h6", "M19 16v6"),
+    )
+    val Calendar = build("Calendar", listOf("M8 2v4", "M16 2v4", rect(3f, 4f, 18f, 18f, 2f), "M3 10h18"))
+    val Clock = build("Clock", listOf(circle(12f, 12f, 10f), "M12 6v6l4 2"))
+    val Trash2 = build(
+        "Trash2",
+        listOf("M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", "M10 11v6", "M14 11v6"),
+    )
+    val X = build("X", listOf("M18 6 6 18", "m6 6 12 12"))
+    val Check = build("Check", listOf("M20 6 9 17l-5-5"))
+    val Minus = build("Minus", listOf("M5 12h14"))
+}

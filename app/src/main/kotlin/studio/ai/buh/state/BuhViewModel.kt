@@ -1,0 +1,266 @@
+package studio.ai.buh.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import studio.ai.buh.BuildConfig
+import studio.ai.buh.logic.AccentColors
+import studio.ai.buh.logic.DateKeys
+import studio.ai.buh.logic.Ids
+import studio.ai.buh.logic.InitialData
+import studio.ai.buh.logic.QuickAdd
+import studio.ai.buh.logic.Recurrence
+import studio.ai.buh.logic.TimeFormats
+import studio.ai.buh.model.AppSettings
+import studio.ai.buh.model.CalendarEvent
+import studio.ai.buh.model.DefaultHome
+import studio.ai.buh.model.DesignDecisions
+import studio.ai.buh.model.FULL_DAY
+import studio.ai.buh.model.ItemSource
+import studio.ai.buh.model.NO_TIME_SET
+import studio.ai.buh.model.NoteItem
+import studio.ai.buh.model.RecurrenceRule
+import studio.ai.buh.model.ScreenId
+import studio.ai.buh.model.TaskItem
+import studio.ai.buh.model.TimeFormat
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+data class UiState(
+    val tasks: List<TaskItem>,
+    val events: List<CalendarEvent>,
+    val notes: List<NoteItem>,
+    val taskLists: List<String>,
+    val noteFolders: List<String>,
+    val settings: AppSettings,
+    val decisions: DesignDecisions,
+    val isDark: Boolean,
+    val activeScreen: ScreenId,
+    val selectedTaskId: String?,
+    /** Overview's selected calendar day */
+    val selectedDateKey: String,
+    val todayKey: String,
+    val calendarExpanded: Boolean = false,
+    val quickAddOpen: Boolean = false,
+    val searchOpen: Boolean = false,
+    val toast: String? = null,
+    /** Incremented by the "New Event" shortcut to open the add-block form on Overview. */
+    val addBlockRequest: Int = 0,
+)
+
+/**
+ * Milestone 1: in-memory state. Room persistence + Firestore sync replace the
+ * storage layer in milestone 2 without changing this API.
+ */
+class BuhViewModel : ViewModel() {
+    private val initialToday = DateKeys.today()
+
+    private val _state = MutableStateFlow(
+        UiState(
+            tasks = if (BuildConfig.DEBUG) DemoSeed.tasks(initialToday) else emptyList(),
+            events = if (BuildConfig.DEBUG) DemoSeed.events(initialToday) else emptyList(),
+            notes = if (BuildConfig.DEBUG) DemoSeed.notes() else emptyList(),
+            taskLists = InitialData.LISTS,
+            noteFolders = InitialData.NOTE_FOLDERS,
+            settings = InitialData.SETTINGS,
+            decisions = InitialData.DECISIONS,
+            isDark = false,
+            activeScreen = ScreenId.Home,
+            selectedTaskId = null,
+            selectedDateKey = DateKeys.toKey(initialToday),
+            todayKey = DateKeys.toKey(initialToday),
+        ),
+    )
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var exitArmedUntil = 0L
+
+    init {
+        // useTodayDateKey: refresh at local midnight + 1s.
+        viewModelScope.launch {
+            while (true) {
+                val now = LocalDateTime.now()
+                val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay().plusSeconds(1)
+                delay(Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1_000L))
+                refreshToday()
+            }
+        }
+    }
+
+    fun refreshToday() {
+        val key = DateKeys.todayKey()
+        _state.update { s ->
+            if (s.todayKey == key) s
+            else s.copy(todayKey = key, selectedDateKey = if (s.selectedDateKey == s.todayKey) key else s.selectedDateKey)
+        }
+    }
+
+    // ---- Navigation -------------------------------------------------------------------
+
+    /** Tab tap: closes quick-add, clears the selected task (FoldDeviceFrame tab onClick). */
+    fun selectScreen(screen: ScreenId) = _state.update {
+        it.copy(activeScreen = screen, quickAddOpen = false, selectedTaskId = null)
+    }
+
+    fun selectTask(id: String?) = _state.update { it.copy(selectedTaskId = id) }
+
+    fun setSelectedDate(dateKey: String) = _state.update { it.copy(selectedDateKey = dateKey) }
+
+    fun setCalendarExpanded(expanded: Boolean) = _state.update { it.copy(calendarExpanded = expanded) }
+
+    fun setQuickAddOpen(open: Boolean) = _state.update { it.copy(quickAddOpen = open) }
+
+    fun setSearchOpen(open: Boolean) = _state.update { it.copy(searchOpen = open) }
+
+    fun showToast(message: String?) = _state.update { it.copy(toast = message) }
+
+    /**
+     * Back-layer stack (useAndroidBackNavigation.ts), highest priority first:
+     * 20 search · 15 quick-add · 5 expanded month · 0 task sheet (Cover only).
+     * Returns true when a layer consumed the back press.
+     */
+    fun handleBack(isInner: Boolean): Boolean {
+        val s = _state.value
+        when {
+            s.searchOpen -> setSearchOpen(false)
+            s.quickAddOpen -> setQuickAddOpen(false)
+            s.calendarExpanded && s.activeScreen == ScreenId.Home -> setCalendarExpanded(false)
+            !isInner && s.selectedTaskId != null -> selectTask(null)
+            else -> return false
+        }
+        return true
+    }
+
+    /** Two-step exit: first Back shows the toast for 2200ms, a second Back inside that window exits. */
+    fun onUnhandledBack(now: Long = System.currentTimeMillis()): Boolean {
+        if (now < exitArmedUntil) return true
+        exitArmedUntil = now + 2200
+        showToast("Press back again to exit")
+        viewModelScope.launch {
+            delay(2200)
+            _state.update { if (it.toast == "Press back again to exit") it.copy(toast = null) else it }
+        }
+        return false
+    }
+
+    // ---- Tasks ------------------------------------------------------------------------
+
+    fun toggleTask(id: String) = _state.update { s ->
+        val task = s.tasks.firstOrNull { it.id == id } ?: return@update s
+        if (task.completed) {
+            s.copy(tasks = s.tasks.map { if (it.id == id) it.copy(completed = false, completedAt = null) else it })
+        } else {
+            val done = task.copy(completed = true, completedAt = Instant.now().toString())
+            val next = Recurrence.buildNextRecurringTaskInstance(done)
+            val updated = s.tasks.map { if (it.id == id) done else it }
+            s.copy(tasks = if (next != null) updated + next else updated)
+        }
+    }
+
+    fun updateTask(task: TaskItem) = _state.update { s ->
+        s.copy(tasks = s.tasks.map { if (it.id == task.id) task else it })
+    }
+
+    fun deleteTask(id: String) = _state.update { s ->
+        s.copy(tasks = s.tasks.filterNot { it.id == id }, selectedTaskId = if (s.selectedTaskId == id) null else s.selectedTaskId)
+    }
+
+    fun addQuickTask(raw: String, explicitList: String?, explicitRepeat: Recurrence.Preset?): Boolean {
+        val s = _state.value
+        val task = QuickAdd.buildTask(
+            raw = raw,
+            defaultInbox = s.decisions.defaultHome == DefaultHome.Inbox,
+            availableLists = s.taskLists,
+            explicitList = explicitList,
+            explicitRepeat = explicitRepeat,
+        ) ?: return false
+        _state.update { it.copy(tasks = it.tasks + task, quickAddOpen = false) }
+        return true
+    }
+
+    // ---- Schedule blocks ----------------------------------------------------------------
+
+    fun addBlock(title: String, dateKey: String, startTime24: String, durationMinutes: Int, calendarName: String, recurrence: RecurrenceRule?) {
+        val start = LocalTime.parse(startTime24)
+        val startDt = DateKeys.parse(dateKey).atTime(start)
+        val endDt = startDt.plusMinutes(durationMinutes.toLong())
+        val endKey = DateKeys.toKey(endDt.toLocalDate())
+        val event = CalendarEvent(
+            id = Ids.generic("ev"),
+            title = title.trim(),
+            dateKey = dateKey,
+            endDateKey = if (endKey != dateKey) endKey else null,
+            startTime = startTime24,
+            endTime = "%02d:%02d".format(java.util.Locale.ROOT, endDt.hour, endDt.minute),
+            durationMinutes = durationMinutes,
+            calendarName = calendarName,
+            recurrence = recurrence,
+            source = ItemSource.Local,
+        )
+        _state.update { it.copy(events = it.events + event) }
+    }
+
+    fun deleteEvent(id: String) = _state.update { s -> s.copy(events = s.events.filterNot { it.id == id }) }
+
+    /** Calendar-plus action on a block: create a task on the block's date/time. */
+    fun convertEventToTask(ev: CalendarEvent) {
+        val s = _state.value
+        val time = TimeFormats.parseTo24hParts(ev.startTime)
+        val task = TaskItem(
+            id = Ids.quickTaskId(),
+            title = ev.title,
+            timeLabel = if (ev.startTime == FULL_DAY || time == null) NO_TIME_SET else TimeFormats.toStoredLabel(time.hours, time.minutes),
+            dateKey = ev.dateKey,
+            category = if (ev.calendarName in s.taskLists) ev.calendarName else s.taskLists.firstOrNull() ?: "Personal",
+            source = ItemSource.Local,
+        )
+        _state.update { it.copy(tasks = it.tasks + task) }
+        showToast("Added as task")
+        viewModelScope.launch {
+            delay(2600)
+            _state.update { if (it.toast == "Added as task") it.copy(toast = null) else it }
+        }
+    }
+
+    // ---- Appearance (synced prefs in milestone 2) ---------------------------------------
+
+    fun setDark(dark: Boolean) = _state.update { it.copy(isDark = dark) }
+
+    fun setTimeFormat(format: TimeFormat) = _state.update { it.copy(settings = it.settings.copy(timeFormat = format)) }
+
+    fun setAccent(hex: String) = _state.update { it.copy(decisions = it.decisions.copy(accentColor = AccentColors.normalizeHex(hex))) }
+
+    fun setHingeAwareSplit(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(hingeAwareSplit = on)) }
+
+    // ---- Launcher shortcuts (?shortcut=new-task|new-note|new-event) ----------------------
+
+    fun handleShortcut(id: String?) {
+        when (id) {
+            "new-task" -> _state.update { it.copy(quickAddOpen = true, searchOpen = false) }
+            "new-note" -> _state.update { it.copy(activeScreen = ScreenId.Notes, quickAddOpen = false, searchOpen = false, selectedTaskId = null) }
+            "new-event" -> _state.update {
+                it.copy(
+                    activeScreen = ScreenId.Home, quickAddOpen = false, searchOpen = false, selectedTaskId = null,
+                    addBlockRequest = it.addBlockRequest + 1,
+                )
+            }
+        }
+    }
+
+    // ---- Search -------------------------------------------------------------------------
+
+    fun openTaskFromSearch(id: String) = _state.update {
+        it.copy(activeScreen = ScreenId.Tasks, selectedTaskId = id, searchOpen = false, quickAddOpen = false)
+    }
+
+    fun openNoteFromSearch() = _state.update {
+        it.copy(activeScreen = ScreenId.Notes, searchOpen = false, quickAddOpen = false)
+    }
+}
