@@ -19,9 +19,9 @@ jobs:
       BUH_KEY_ALIAS: ${{ secrets.BUH_KEY_ALIAS }}
       BUH_KEY_PASSWORD: ${{ secrets.BUH_KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -31,10 +31,24 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Unit tests (core logic parity)
-        run: gradle --no-daemon :core:logic:test
+        shell: bash
+        run: gradle --no-daemon :core:logic:test 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
 
       - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        shell: bash
+        run: gradle --no-daemon :app:assembleDebug 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
+
+      # Job logs need a GitHub login to read; annotations are public. Publishing the
+      # compiler/test errors as one annotation lets failures be diagnosed via the API.
+      - name: Publish Gradle errors as an annotation
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/gradle.log"
+          [ -f "$log" ] || exit 0
+          msg=$(grep -E -A 4 "^e: |What went wrong|FAILED|AssertionError|ERROR:" "$log" | head -n 150 \
+            | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Gradle failure::${msg}"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -69,4 +83,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
-          path: "**/build/reports/tests/"
+          path: "**/build/reports/tests/**"
+          if-no-files-found: ignore
