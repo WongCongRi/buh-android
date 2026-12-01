@@ -14,7 +14,7 @@ import studio.ai.buh.model.TaskReminder
 import java.time.LocalDate
 
 /**
- * Debug-only demo data that reproduces public/screenshots/*.png so the native UI can be
+ * Debug-only demo data that reproduces the PNGs in public/screenshots so the native UI can be
  * compared side by side with the web app. Release builds start empty, like the web app
  * (INITIAL_TASKS / INITIAL_EVENTS / INITIAL_NOTES are empty arrays).
  */
