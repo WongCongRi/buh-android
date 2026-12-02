@@ -76,6 +76,14 @@ With the secrets set, CI also produces a signed `.aab` (for Play) and a signed `
   - as soon as the network returns after offline edits.
 - Deleting a Google item asks for confirmation. There is one banner, shown only if Google needs the user to approve access again.
 
+**Notes in Google Drive (added):**
+- Off by default. Turn it on in Settings → Google Calendar & Tasks. Your existing Google sign-in is reused; Google asks once for Drive access.
+- Each note becomes a Google Doc in `buh. Notes/<folder>`. buh. uses the `drive.file` scope, so it can only see the folders and Docs it created, never the rest of your Drive.
+- Inside each Doc, one line per block: `# Heading`, `• Bullet`, `☐`/`☑` for checklist items, and paragraphs as typed. Edits made in Google Docs come back into buh.
+- Deleting a note moves its Doc to Drive's trash, where it can be restored. A note with an unsent edit here wins over a Docs edit.
+- The note open in the editor is uploaded when you leave it.
+- Needs the **Google Drive API** enabled in the Google Cloud project.
+
 **Not ported yet:**
 - FCM.
 - Lookup; most of Settings (lists/folders, history, debug logs, export).

@@ -183,13 +183,26 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Google sync reads and writes the live state while the app is running. */
     private val googleHost = object : GoogleHost {
-        override fun read(): GoogleSnapshot = _state.value.let { GoogleSnapshot(it.tasks, it.events, it.settings) }
+        override fun read(): GoogleSnapshot = snapshotOf(_state.value)
 
         override fun write(transform: (GoogleSnapshot) -> GoogleSnapshot) = _state.update { s ->
-            val next = transform(GoogleSnapshot(s.tasks, s.events, s.settings))
-            if (next.tasks == s.tasks && next.events == s.events) s else s.copy(tasks = next.tasks, events = next.events)
+            val next = transform(snapshotOf(s))
+            if (next.tasks == s.tasks && next.events == s.events && next.notes == s.notes && next.noteFolders == s.noteFolders) s
+            else s.copy(tasks = next.tasks, events = next.events, notes = next.notes, noteFolders = next.noteFolders)
         }
     }
+
+    /** True while the app is on screen (the open note is then left alone by Drive sync). */
+    @Volatile private var appVisible = false
+
+    private fun snapshotOf(s: UiState) = GoogleSnapshot(
+        tasks = s.tasks,
+        events = s.events,
+        settings = s.settings,
+        notes = s.notes,
+        noteFolders = s.noteFolders,
+        editingNoteId = if (appVisible && s.activeScreen == ScreenId.Notes) s.activeNote?.id else null,
+    )
     private var pendingConsent: PendingIntent? = null
     private var googleTicker: Job? = null
     private var lastGoogleFullSync = 0L
@@ -220,6 +233,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     /** App visible: sync now (at most every 45s) and every 60s while open (at most every 150s), like the web. */
     fun onForeground() {
+        appVisible = true
         googleSyncNow(minGapMs = 45_000)
         googleTicker?.cancel()
         googleTicker = viewModelScope.launch {
@@ -232,6 +246,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     /** App hidden: stop the foreground ticker; unsent Google changes go out via WorkManager. */
     fun onBackground() {
+        appVisible = false // the open note is uploaded too once the app is hidden
         googleTicker?.cancel()
         googleTicker = null
         if (GoogleSync.hasPendingPush(googleHost.read())) GoogleSyncWorker.flushSoon(getApplication())
@@ -248,8 +263,10 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
                     pendingConsent = outcome.intent
                     _state.update { it.copy(googleConsentRequest = it.googleConsentRequest + 1) }
                 }
-                is GoogleAuth.Outcome.Failed ->
+                is GoogleAuth.Outcome.Failed -> {
                     GoogleSync.setConnecting(false, "Couldn't reach Google. Check your connection and try again.")
+                    revertDriveIfPending()
+                }
             }
         }
     }
@@ -259,18 +276,48 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     fun onGoogleConsentResult(ok: Boolean, data: Intent?) {
         if (!ok) {
             GoogleSync.setConnecting(false)
+            revertDriveIfPending()
             return
         }
         when (val outcome = GoogleAuth.fromConsent(getApplication(), data)) {
             is GoogleAuth.Outcome.Granted -> viewModelScope.launch { onGoogleGranted(outcome.email) }
-            else -> GoogleSync.setConnecting(false, "Google access wasn't granted. Try connecting again.")
+            else -> {
+                GoogleSync.setConnecting(false, "Google access wasn't granted. Try connecting again.")
+                revertDriveIfPending()
+            }
+        }
+    }
+
+    /** Notes → Drive waiting for its one-time approval. */
+    private var drivePending = false
+
+    private fun revertDriveIfPending() {
+        if (!drivePending) return
+        drivePending = false
+        viewModelScope.launch { GoogleSync.setDriveNotes(false) }
+    }
+
+    /** Settings → "Notes in Google Drive". Turning it on asks Google once for Drive access. */
+    fun setDriveNotes(on: Boolean) {
+        viewModelScope.launch {
+            GoogleSync.setDriveNotes(on)
+            if (on) {
+                drivePending = true
+                connectGoogle()
+            }
         }
     }
 
     private suspend fun onGoogleGranted(email: String?) {
+        val firstConnect = !GoogleSync.isConnected
+        drivePending = false
         GoogleSync.markConnected(email ?: _state.value.cloud.email)
         _state.update {
-            it.copy(settings = it.settings.copy(googleCalendarSync = true, googleTasksSync = true), googleBannerDismissed = false)
+            if (firstConnect) {
+                it.copy(settings = it.settings.copy(googleCalendarSync = true, googleTasksSync = true), googleBannerDismissed = false)
+            } else {
+                it.copy(googleBannerDismissed = false)
+            }
         }
         GoogleSyncWorker.schedulePeriodic(getApplication())
         lastGoogleFullSync = System.currentTimeMillis()
@@ -382,7 +429,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            _state.map { it.tasks to it.events }
+            // Includes the notes and the open screen/note, so a note is uploaded once you leave it.
+            _state.map { listOf(it.tasks, it.events, it.notes, it.activeScreen, it.selectedNoteId) }
                 .distinctUntilChanged()
                 .drop(1)
                 .debounce(550)

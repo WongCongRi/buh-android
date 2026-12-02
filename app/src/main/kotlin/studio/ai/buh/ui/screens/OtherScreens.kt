@@ -339,6 +339,10 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                     Toggle(state.settings.googleCalendarSync) { vm.setGoogleCalendarSync(it) }
                 }
                 Hairline()
+                SettingRow("Notes in Google Drive", "Each note is a Google Doc in a \"buh. Notes\" folder, kept apart from the rest of your Drive") {
+                    Toggle(g.driveNotes) { vm.setDriveNotes(it) }
+                }
+                Hairline()
                 SettingRow("Save new items to Google", "New tasks go to Google Tasks and new blocks to Google Calendar") {
                     Toggle(g.autoPush) { vm.setGoogleAutoPush(it) }
                 }

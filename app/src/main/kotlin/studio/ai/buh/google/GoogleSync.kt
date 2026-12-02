@@ -11,6 +11,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import studio.ai.buh.logic.DateKeys
 import studio.ai.buh.logic.GoogleMapping
 import studio.ai.buh.logic.GoogleMapping.str
@@ -18,7 +22,9 @@ import studio.ai.buh.logic.Ids
 import studio.ai.buh.logic.TaskMerge
 import studio.ai.buh.model.AppSettings
 import studio.ai.buh.model.CalendarEvent
+import studio.ai.buh.logic.DriveNotes
 import studio.ai.buh.model.ItemSource
+import studio.ai.buh.model.NoteItem
 import studio.ai.buh.model.TaskItem
 import studio.ai.buh.model.TimeFormat
 import java.io.File
@@ -35,11 +41,22 @@ data class GoogleStatus(
     val lastSyncedAtMs: Long? = null,
     val needsReconnect: Boolean = false,
     val autoPush: Boolean = true,
+    val driveNotes: Boolean = false,
     val error: String? = null,
 )
 
-/** The parts of the app state Google sync reads and writes. */
-data class GoogleSnapshot(val tasks: List<TaskItem>, val events: List<CalendarEvent>, val settings: AppSettings)
+/**
+ * The parts of the app state Google sync reads and writes. [editingNoteId] is the note open in
+ * the editor while the app is on screen: it isn't uploaded or overwritten mid-typing.
+ */
+data class GoogleSnapshot(
+    val tasks: List<TaskItem>,
+    val events: List<CalendarEvent>,
+    val settings: AppSettings,
+    val notes: List<NoteItem>,
+    val noteFolders: List<String>,
+    val editingNoteId: String?,
+)
 
 /**
  * Where the engine reads and writes items: the running app's state, or the saved snapshot when
@@ -74,10 +91,22 @@ data class GoogleSyncMeta(
     /** local event id → Google event id */
     val eventBase: Map<String, String> = emptyMap(),
     val createdEvents: Map<String, String> = emptyMap(),
+    // ---- notes → Google Docs in "buh. Notes" on Drive ----
+    val driveNotes: Boolean = false,
+    val driveRootId: String? = null,
+    /** note folder name → Drive folder id (inside the root folder) */
+    val driveFolders: Map<String, String> = emptyMap(),
+    /** note id → its Doc as last synced */
+    val noteBase: Map<String, NoteRemote> = emptyMap(),
+    /** notes deleted here (their Docs were trashed); never re-imported */
+    val deletedNotes: List<String> = emptyList(),
 )
 
 @Serializable
 data class CreatedTask(val taskId: String, val listId: String, val listTitle: String)
+
+@Serializable
+data class NoteRemote(val fileId: String, val folderId: String, val key: String, val modifiedTime: String)
 
 /**
  * Two-way Google Tasks + Calendar sync (port of the Google flows in the web App.tsx, made
@@ -116,6 +145,7 @@ object GoogleSync {
             if (f.exists()) json.decodeFromString(GoogleSyncMeta.serializer(), f.readText()) else null
         }.getOrNull() ?: GoogleSyncMeta()
         if (GoogleAuth.accountEmail == null) GoogleAuth.accountEmail = meta.email
+        GoogleAuth.includeDrive = meta.driveNotes
         publish()
     }
 
@@ -140,6 +170,7 @@ object GoogleSync {
                 lastSyncedAtMs = meta.lastSyncedAtMs,
                 needsReconnect = meta.connected && meta.needsReconnect,
                 autoPush = meta.autoPush,
+                driveNotes = meta.driveNotes,
             ),
         )
     }
@@ -153,6 +184,21 @@ object GoogleSync {
         if (meta.email != null) GoogleAuth.accountEmail = meta.email
         saveMeta()
         publish { it.copy(connecting = false, error = null) }
+    }
+
+    private fun GoogleSyncMeta.clearDrive() =
+        copy(driveNotes = false, driveRootId = null, driveFolders = emptyMap(), noteBase = emptyMap(), deletedNotes = emptyList())
+
+    /**
+     * Notes → Google Drive on/off. Turning it on adds the drive.file scope (one approval);
+     * turning it off just stops syncing — notes stay in buh. and the Docs stay in Drive.
+     */
+    suspend fun setDriveNotes(on: Boolean) = mutex.withLock {
+        meta = if (on) meta.copy(driveNotes = true) else meta.clearDrive()
+        GoogleAuth.includeDrive = on
+        GoogleAuth.invalidate()
+        saveMeta()
+        publish()
     }
 
     fun setAutoPush(on: Boolean) {
@@ -177,6 +223,8 @@ object GoogleSync {
             eventBase = if (events) emptyMap() else meta.eventBase,
             createdEvents = if (events) emptyMap() else meta.createdEvents,
         )
+        if (disconnect) meta = meta.clearDrive()
+        GoogleAuth.includeDrive = meta.driveNotes
         saveMeta()
         host.write { s ->
             s.copy(
@@ -233,6 +281,15 @@ object GoogleSync {
             val ids = events.mapTo(HashSet()) { it.id }
             if (meta.eventBase.keys.any { it !in ids }) return true
         }
+        if (meta.driveNotes) {
+            for (n in s.notes) {
+                if (n.id == s.editingNoteId || DriveNotes.isEmpty(n)) continue
+                val base = meta.noteBase[n.id] ?: return true
+                if (base.key != DriveNotes.pushKey(n)) return true
+            }
+            val ids = s.notes.mapTo(HashSet()) { it.id }
+            if (meta.noteBase.keys.any { it !in ids }) return true
+        }
         return false
     }
 
@@ -257,6 +314,7 @@ object GoogleSync {
                     pushTasks(api, host, format)
                 }
                 if (settings.googleCalendarSync) pushEvents(api, host)
+                if (meta.driveNotes) syncNotes(api, host, pull)
                 if (pull) {
                     if (settings.googleTasksSync) pullTasks(api, host)
                     if (settings.googleCalendarSync) pullEvents(api, host)
@@ -498,5 +556,162 @@ object GoogleSync {
         }
         val keep = newBase.keys
         meta = meta.copy(eventBase = newBase, createdEvents = meta.createdEvents.filterKeys { it in keep })
+    }
+
+    // ---- notes ↔ Google Docs ("buh. Notes" folder in Drive) --------------------------------------
+
+    private fun JsonObject.appProp(key: String): String? = (this["appProperties"] as? JsonObject)?.str(key)
+
+    private fun JsonObject.parentId(): String? =
+        ((this["parents"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull
+
+    private fun blockId(i: Int) = "b-${System.currentTimeMillis()}-$i"
+
+    /**
+     * Each note is a Google Doc in "buh. Notes/<folder>", kept apart from everything else in
+     * Drive. Uploads new/edited notes, trashes Docs of deleted notes (recoverable from Drive's
+     * trash), and on full runs brings in edits made in Google Docs. A note with an unsent edit
+     * here wins over a Docs edit, like tasks.
+     */
+    private suspend fun syncNotes(api: GoogleApi, host: GoogleHost, pull: Boolean) {
+        // 1) What buh. already has in Drive (drive.file: only buh.'s own folders and Docs).
+        val folders = api.driveFiles(DriveNotes.FOLDER_MIME)
+        val rootId = folders.firstOrNull { it.appProp(DriveNotes.PROP_ROOT) == "1" }?.str("id")
+            ?: api.createFolder(DriveNotes.ROOT_FOLDER_NAME, null, mapOf(DriveNotes.PROP_ROOT to "1")).str("id")
+            ?: throw GoogleApiException(500, "Drive returned no folder id")
+        val folderIds = HashMap<String, String>()
+        for (f in folders) {
+            val name = f.str("name")
+            val id = f.str("id")
+            if (f.parentId() == rootId && name != null && id != null) folderIds.putIfAbsent(name, id)
+        }
+        val folderNames = folderIds.entries.associate { it.value to it.key }
+        meta = meta.copy(driveRootId = rootId, driveFolders = HashMap(folderIds))
+        val docs = api.driveFiles(DriveNotes.DOC_MIME).filter { it.appProp(DriveNotes.PROP_NOTE_ID) != null && it.str("id") != null }
+        val docByNote = docs.associateBy { it.appProp(DriveNotes.PROP_NOTE_ID)!! }
+
+        suspend fun folderId(name: String): String {
+            val wanted = name.trim().ifEmpty { "Notes" }
+            folderIds[wanted]?.let { return it }
+            val id = api.createFolder(wanted, rootId, emptyMap()).str("id") ?: throw GoogleApiException(500, "Drive returned no folder id")
+            folderIds[wanted] = id
+            meta = meta.copy(driveFolders = HashMap(folderIds))
+            return id
+        }
+
+        val snap = host.read()
+        // 2) A note that already has a Doc (made on another device) is linked, not duplicated.
+        for (n in snap.notes) {
+            if (meta.noteBase.containsKey(n.id)) continue
+            val doc = docByNote[n.id] ?: continue
+            val link = NoteRemote(doc.str("id")!!, doc.parentId() ?: rootId, DriveNotes.pushKey(n), doc.str("modifiedTime").orEmpty())
+            meta = meta.copy(noteBase = meta.noteBase + (n.id to link))
+        }
+
+        // 3) Upload new and edited notes (never the one open in the editor, nor empty drafts).
+        val pushed = HashSet<String>()
+        for (n in snap.notes) {
+            if (n.id == snap.editingNoteId || DriveNotes.isEmpty(n)) continue
+            val key = DriveNotes.pushKey(n)
+            val base = meta.noteBase[n.id]
+            if (base != null && base.key == key) continue
+            try {
+                val fid = folderId(n.folder)
+                val title = DriveNotes.docTitle(n)
+                val text = DriveNotes.toPlainText(n)
+                val updated = base?.let {
+                    api.updateDoc(it.fileId, title, fid.takeIf { f -> f != it.folderId }, it.folderId.takeIf { f -> f != fid }, text)
+                }
+                val file = updated ?: api.createDoc(title, fid, mapOf(DriveNotes.PROP_NOTE_ID to n.id), text)
+                val fileId = file.str("id") ?: base?.fileId ?: continue
+                meta = meta.copy(noteBase = meta.noteBase + (n.id to NoteRemote(fileId, fid, key, file.str("modifiedTime").orEmpty())))
+                pushed += n.id
+                saveMeta()
+            } catch (e: GoogleApiException) {
+                // retried next run
+            }
+        }
+
+        // 4) Notes deleted here → their Docs go to Drive's trash.
+        val liveIds = host.read().notes.mapTo(HashSet()) { it.id }
+        val gone = meta.noteBase.filterKeys { it !in liveIds }
+        if (!(gone.size > 3 && gone.size == meta.noteBase.size)) {
+            for ((id, base) in gone) {
+                try {
+                    api.trashFile(base.fileId)
+                    meta = meta.copy(noteBase = meta.noteBase - id, deletedNotes = (meta.deletedNotes + id).takeLast(500))
+                } catch (e: GoogleApiException) {
+                    // retried next run
+                }
+            }
+        }
+        if (!pull) return
+
+        // 5) Edits made in Google Docs, Docs moved between folders, Docs deleted in Drive.
+        val current = host.read()
+        val byId = current.notes.associateBy { it.id }
+        val updates = HashMap<String, NoteItem>()
+        val imports = mutableListOf<NoteItem>()
+        val removals = HashSet<String>()
+        for (doc in docs) {
+            val noteId = doc.appProp(DriveNotes.PROP_NOTE_ID)!!
+            if (noteId in pushed) continue
+            val fileId = doc.str("id")!!
+            val modified = doc.str("modifiedTime").orEmpty()
+            val folderName = doc.parentId()?.let { folderNames[it] }
+            val local = byId[noteId]
+            val base = meta.noteBase[noteId]
+            if (base == null) {
+                // A buh. Doc with no note here: restored from Drive's trash, or made on another device.
+                if (local != null || noteId in meta.deletedNotes) continue
+                val text = api.exportText(fileId) ?: continue
+                val note = NoteItem(
+                    id = noteId,
+                    title = doc.str("name") ?: "Untitled Note",
+                    folder = folderName ?: current.noteFolders.firstOrNull() ?: "Work",
+                    updatedAt = "Edited in Google Docs",
+                    blocks = DriveNotes.fromPlainText(text, emptyList(), ::blockId),
+                )
+                imports += note
+                meta = meta.copy(noteBase = meta.noteBase + (noteId to NoteRemote(fileId, doc.parentId() ?: rootId, DriveNotes.pushKey(note), modified)))
+                continue
+            }
+            if (base.fileId != fileId || modified == base.modifiedTime || local == null) continue
+            // An unsent edit here (or the note open in the editor) wins over the Docs edit.
+            if (local.id == current.editingNoteId || DriveNotes.pushKey(local) != base.key) continue
+            val text = api.exportText(fileId) ?: continue
+            val note = local.copy(
+                title = doc.str("name") ?: local.title,
+                folder = folderName ?: local.folder,
+                updatedAt = "Edited in Google Docs",
+                blocks = DriveNotes.fromPlainText(text, local.blocks, ::blockId),
+            )
+            updates[noteId] = note
+            meta = meta.copy(
+                noteBase = meta.noteBase + (noteId to base.copy(folderId = doc.parentId() ?: base.folderId, key = DriveNotes.pushKey(note), modifiedTime = modified)),
+            )
+        }
+        val remoteFileIds = docs.mapNotNullTo(HashSet()) { it.str("id") }
+        val missing = meta.noteBase.filter { (id, b) -> id !in pushed && id in byId && b.fileId !in remoteFileIds }
+        if (!(missing.size > 3 && missing.size >= meta.noteBase.size)) {
+            for ((id, b) in missing) {
+                meta = meta.copy(noteBase = meta.noteBase - id)
+                val local = byId[id] ?: continue
+                // Deleted in Drive: delete here too, unless edited here (then it's uploaded again).
+                if (id != current.editingNoteId && DriveNotes.pushKey(local) == b.key) removals += id
+            }
+        }
+
+        if (updates.isEmpty() && imports.isEmpty() && removals.isEmpty()) return
+        host.write { s ->
+            val known = s.notes.mapTo(HashSet()) { it.id }
+            // Only touch notes that haven't changed since they were read (no lost typing).
+            val notes = s.notes
+                .filterNot { it.id in removals && it.id != s.editingNoteId && it == byId[it.id] }
+                .map { n -> updates[n.id]?.takeIf { n.id != s.editingNoteId && n == byId[n.id] } ?: n } +
+                imports.filter { it.id !in known }
+            val newFolders = (updates.values + imports).map { it.folder }.filter { it !in s.noteFolders }.distinct()
+            s.copy(notes = notes, noteFolders = s.noteFolders + newFolders)
+        }
     }
 }

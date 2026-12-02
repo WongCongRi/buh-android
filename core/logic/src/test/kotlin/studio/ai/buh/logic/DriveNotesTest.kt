@@ -1,0 +1,56 @@
+package studio.ai.buh.logic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import studio.ai.buh.model.NoteBlock
+import studio.ai.buh.model.NoteBlockType
+import studio.ai.buh.model.NoteItem
+
+class DriveNotesTest {
+    private val note = NoteItem(
+        id = "n-1", title = "Trip", folder = "Personal", updatedAt = "Today, 09:42",
+        blocks = listOf(
+            NoteBlock("b1", NoteBlockType.Heading, "Day 1"),
+            NoteBlock("b2", NoteBlockType.Paragraph, "Arrive at noon"),
+            NoteBlock("b3", NoteBlockType.Checklist, "Book hotel", checked = true),
+            NoteBlock("b4", NoteBlockType.Checklist, "Rail pass", checked = false),
+            NoteBlock("b5", NoteBlockType.Bullet, "Kiyomizu-dera"),
+            NoteBlock("b6", NoteBlockType.Paragraph, ""),
+        ),
+    )
+
+    @Test
+    fun roundTripsThroughDocsPlainTextExport() {
+        val text = DriveNotes.toPlainText(note)
+        assertEquals("# Day 1\nArrive at noon\n☑ Book hotel\n☐ Rail pass\n• Kiyomizu-dera\n", text)
+        // Docs exports with a BOM and CRLF line endings.
+        val exported = "﻿" + text.replace("\n", "\r\n") + "\r\n"
+        val parsed = DriveNotes.fromPlainText(exported, note.blocks) { "new-$it" }
+        assertEquals(note.blocks.dropLast(1), parsed) // trailing empty line is trimmed
+    }
+
+    @Test
+    fun editsMadeInDocsKeepBlockIdsWhereTypesMatch() {
+        val parsed = DriveNotes.fromPlainText("# Day 1 (updated)\n- new bullet\n[x] done", note.blocks) { "new-$it" }
+        assertEquals("b1", parsed[0].id)
+        assertEquals("Day 1 (updated)", parsed[0].text)
+        assertEquals(NoteBlockType.Bullet, parsed[1].type)
+        assertEquals("new-1", parsed[1].id)
+        assertEquals(NoteBlockType.Checklist, parsed[2].type)
+        assertEquals(true, parsed[2].checked)
+        assertEquals("b3", parsed[2].id)
+    }
+
+    @Test
+    fun emptyDocBecomesOneEmptyParagraph() {
+        val parsed = DriveNotes.fromPlainText("﻿", emptyList()) { "p$it" }
+        assertEquals(listOf(NoteBlock("p0", NoteBlockType.Paragraph, "")), parsed)
+    }
+
+    @Test
+    fun draftsAreNotUploaded() {
+        assertTrue(DriveNotes.isEmpty(note.copy(title = " ", blocks = listOf(NoteBlock("x", NoteBlockType.Paragraph, "")))))
+        assertEquals("Untitled Note", DriveNotes.docTitle(note.copy(title = "")))
+    }
+}

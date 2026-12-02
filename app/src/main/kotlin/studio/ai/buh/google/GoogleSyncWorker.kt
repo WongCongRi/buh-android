@@ -72,12 +72,12 @@ private class SnapshotHost(
 ) : GoogleHost {
     private var changed = false
 
-    override fun read() = GoogleSnapshot(state.tasks, state.events, state.settings)
+    override fun read() = GoogleSnapshot(state.tasks, state.events, state.settings, state.notes, state.noteFolders, editingNoteId = null)
 
     override fun write(transform: (GoogleSnapshot) -> GoogleSnapshot) {
         val next = transform(read())
-        if (next.tasks != state.tasks || next.events != state.events) {
-            state = state.copy(tasks = next.tasks, events = next.events)
+        if (next.tasks != state.tasks || next.events != state.events || next.notes != state.notes || next.noteFolders != state.noteFolders) {
+            state = state.copy(tasks = next.tasks, events = next.events, notes = next.notes, noteFolders = next.noteFolders)
             changed = true
         }
     }

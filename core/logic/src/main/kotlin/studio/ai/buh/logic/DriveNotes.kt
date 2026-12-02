@@ -1,0 +1,74 @@
+package studio.ai.buh.logic
+
+import studio.ai.buh.model.NoteBlock
+import studio.ai.buh.model.NoteBlockType
+import studio.ai.buh.model.NoteItem
+
+/**
+ * buh. notes ↔ Google Docs in a dedicated Drive folder ("buh. Notes/<folder>").
+ *
+ * The Doc's name is the note title; its body is one line per block, so it reads naturally in
+ * Google Docs and survives a round trip through Docs' plain-text export:
+ *   heading "# Text" · bullet "• Text" · checklist "☐ Text" / "☑ Text" · paragraph as typed.
+ */
+object DriveNotes {
+    const val ROOT_FOLDER_NAME = "buh. Notes"
+    const val DOC_MIME = "application/vnd.google-apps.document"
+    const val FOLDER_MIME = "application/vnd.google-apps.folder"
+    const val PROP_NOTE_ID = "buhNoteId"
+    const val PROP_ROOT = "buhRoot"
+
+    private const val UNCHECKED = "☐ "
+    private const val CHECKED = "☑ "
+    private const val BULLET = "• "
+
+    /** Unsaved drafts (no title, no text) are never uploaded. */
+    fun isEmpty(note: NoteItem) = note.title.isBlank() && note.blocks.all { it.text.isBlank() }
+
+    fun docTitle(note: NoteItem) = note.title.trim().ifEmpty { "Untitled Note" }
+
+    fun toPlainText(note: NoteItem): String = note.blocks.joinToString("\n") { b ->
+        val text = b.text.replace("\r\n", " ").replace("\n", " ")
+        when (b.type) {
+            NoteBlockType.Heading -> "# $text"
+            NoteBlockType.Bullet -> BULLET + text
+            NoteBlockType.Checklist -> (if (b.checked == true) CHECKED else UNCHECKED) + text
+            NoteBlockType.Paragraph -> text
+        }
+    }
+
+    private val CHECK_ASCII = Regex("^\\[( |x|X)]\\s?")
+
+    /**
+     * Parse Docs' plain-text export back into blocks. Block ids are kept where the type at the
+     * same position is unchanged, so the note editor doesn't lose its place.
+     */
+    fun fromPlainText(raw: String, previous: List<NoteBlock>, newId: (Int) -> String): List<NoteBlock> {
+        val lines = raw.removePrefix("﻿").replace("\r\n", "\n").replace("\r", "\n").trimEnd('\n', ' ').split("\n")
+        val blocks = lines.mapIndexed { i, line ->
+            val (type, text, checked) = when {
+                line.startsWith("# ") -> Triple(NoteBlockType.Heading, line.substring(2), null)
+                line.startsWith(BULLET) -> Triple(NoteBlockType.Bullet, line.substring(BULLET.length), null)
+                line.startsWith("* ") || line.startsWith("- ") -> Triple(NoteBlockType.Bullet, line.substring(2), null)
+                line.startsWith(UNCHECKED) -> Triple(NoteBlockType.Checklist, line.substring(UNCHECKED.length), false)
+                line.startsWith(CHECKED) -> Triple(NoteBlockType.Checklist, line.substring(CHECKED.length), true)
+                CHECK_ASCII.containsMatchIn(line) -> {
+                    val m = CHECK_ASCII.find(line)!!
+                    Triple(NoteBlockType.Checklist, line.substring(m.range.last + 1), m.groupValues[1].isNotBlank())
+                }
+                else -> Triple(NoteBlockType.Paragraph, line, null)
+            }
+            val prev = previous.getOrNull(i)
+            NoteBlock(
+                id = if (prev != null && prev.type == type) prev.id else newId(i),
+                type = type,
+                text = text,
+                checked = if (type == NoteBlockType.Checklist) checked else null,
+            )
+        }
+        return blocks.ifEmpty { listOf(NoteBlock(newId(0), NoteBlockType.Paragraph, "")) }
+    }
+
+    /** What is written to Drive for a note; equal keys need no upload. */
+    fun pushKey(note: NoteItem): String = listOf(docTitle(note), note.folder.trim(), toPlainText(note)).joinToString("\u0001")
+}

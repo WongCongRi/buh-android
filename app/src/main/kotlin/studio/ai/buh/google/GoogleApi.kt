@@ -50,8 +50,16 @@ object GoogleAuth {
     /** The account signed in to buh. Cloud, so one Google sign-in covers both (no second account picker). */
     @Volatile var accountEmail: String? = null
 
+    /**
+     * Notes → Google Drive is on: also ask for drive.file, the narrowest Drive scope (buh. can only
+     * see the files and folders it created itself, never the rest of the user's Drive).
+     */
+    @Volatile var includeDrive = false
+    private const val SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
+
     private fun request(): AuthorizationRequest {
-        val builder = AuthorizationRequest.builder().setRequestedScopes(scopes)
+        val requested = if (includeDrive) scopes + Scope(SCOPE_DRIVE_FILE) else scopes
+        val builder = AuthorizationRequest.builder().setRequestedScopes(requested)
         accountEmail?.takeIf { it.contains('@') }?.let { builder.setAccount(android.accounts.Account(it, "com.google")) }
         return builder.build()
     }
@@ -96,6 +104,11 @@ object GoogleAuth {
         }
     }
 
+    /** Drop the cached token (e.g. after the requested scopes changed). */
+    fun invalidate() {
+        cachedToken = null
+    }
+
     fun forget(context: Context) {
         val cached = cachedToken
         cachedToken = null
@@ -110,11 +123,16 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private suspend fun call(method: String, url: String, body: JsonObject? = null, okMissing: Boolean = false): JsonObject? {
+        val text = callRaw(method, url, body?.toString()?.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8", okMissing)
+        return if (text.isNullOrBlank()) null else json.parseToJsonElement(text).jsonObject
+    }
+
+    private suspend fun callRaw(method: String, url: String, body: ByteArray?, contentType: String?, okMissing: Boolean = false): String? {
         var bearer = token(false)
         for (attempt in 0..1) {
-            val (code, text) = withContext(Dispatchers.IO) { send(method, url, body, bearer) }
+            val (code, text) = withContext(Dispatchers.IO) { send(method, url, body, contentType, bearer) }
             when {
-                code in 200..299 -> return if (text.isBlank()) null else json.parseToJsonElement(text).jsonObject
+                code in 200..299 -> return text
                 okMissing && (code == 404 || code == 410) -> return null
                 code == 401 && attempt == 0 -> bearer = token(true)
                 code == 401 -> throw GoogleAuthRequired()
@@ -126,7 +144,7 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
         throw GoogleAuthRequired()
     }
 
-    private fun send(method: String, url: String, body: JsonObject?, bearer: String): Pair<Int, String> {
+    private fun send(method: String, url: String, body: ByteArray?, contentType: String?, bearer: String): Pair<Int, String> {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 20_000
@@ -139,11 +157,10 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
                 conn.requestMethod = method
             }
             conn.setRequestProperty("Authorization", "Bearer $bearer")
-            conn.setRequestProperty("Accept", "application/json")
             if (body != null) {
                 conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                conn.setRequestProperty("Content-Type", contentType ?: "application/json; charset=utf-8")
+                conn.outputStream.use { it.write(body) }
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -221,8 +238,85 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
         call("DELETE", "$CALENDAR/calendars/primary/events/${enc(eventId)}", okMissing = true)
     }
 
+    // ---- Drive (notes as Google Docs; drive.file scope = only files buh. created) ---------------
+
+    /** Every folder and Doc buh. created (drive.file can't see anything else in the user's Drive). */
+    suspend fun driveFiles(mimeType: String): List<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        var pageToken: String? = null
+        val q = enc("mimeType='$mimeType' and trashed=false")
+        repeat(20) {
+            val url = "$DRIVE/files?q=$q&spaces=drive&pageSize=200" +
+                "&fields=${enc("nextPageToken,files(id,name,modifiedTime,parents,appProperties)")}" +
+                (pageToken?.let { "&pageToken=${enc(it)}" } ?: "")
+            val page = call("GET", url)
+            out += (page?.get("files") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            pageToken = GoogleMapping.nextPageToken(page) ?: return out
+        }
+        return out
+    }
+
+    suspend fun createFolder(name: String, parentId: String?, appProperties: Map<String, String>): JsonObject {
+        val meta = buildMeta(name, studio.ai.buh.logic.DriveNotes.FOLDER_MIME, parentId?.let { listOf(it) }, appProperties)
+        return call("POST", "$DRIVE/files?fields=${enc(FILE_FIELDS)}", meta) ?: throw GoogleApiException(500, "Empty Drive response")
+    }
+
+    /** Upload plain text converted to a Google Doc. */
+    suspend fun createDoc(name: String, parentId: String, appProperties: Map<String, String>, text: String): JsonObject {
+        val meta = buildMeta(name, studio.ai.buh.logic.DriveNotes.DOC_MIME, listOf(parentId), appProperties)
+        val (bytes, type) = multipart(meta, text)
+        val raw = callRaw("POST", "$UPLOAD/files?uploadType=multipart&fields=${enc(FILE_FIELDS)}", bytes, type)
+        return raw?.let { json.parseToJsonElement(it).jsonObject } ?: throw GoogleApiException(500, "Empty Drive response")
+    }
+
+    /** Replace a Doc's name, folder and text. Null when the file is gone. */
+    suspend fun updateDoc(fileId: String, name: String, addParent: String?, removeParent: String?, text: String): JsonObject? {
+        val meta = buildMeta(name, null, null, null)
+        val (bytes, type) = multipart(meta, text)
+        val parents = (addParent?.let { "&addParents=${enc(it)}" } ?: "") + (removeParent?.let { "&removeParents=${enc(it)}" } ?: "")
+        val raw = callRaw("PATCH", "$UPLOAD/files/${enc(fileId)}?uploadType=multipart&fields=${enc(FILE_FIELDS)}$parents", bytes, type, okMissing = true)
+        return raw?.takeIf { it.isNotBlank() }?.let { json.parseToJsonElement(it).jsonObject }
+    }
+
+    /** Move to Drive's trash (recoverable for 30 days), never a permanent delete. */
+    suspend fun trashFile(fileId: String) {
+        call("PATCH", "$DRIVE/files/${enc(fileId)}", JsonObject(mapOf("trashed" to kotlinx.serialization.json.JsonPrimitive(true))), okMissing = true)
+    }
+
+    /** A Doc's text; null when the file is gone. */
+    suspend fun exportText(fileId: String): String? =
+        callRaw("GET", "$DRIVE/files/${enc(fileId)}/export?mimeType=text%2Fplain", null, null, okMissing = true)
+
+    private fun buildMeta(name: String, mimeType: String?, parents: List<String>?, appProperties: Map<String, String>?) = JsonObject(
+        buildMap {
+            put("name", kotlinx.serialization.json.JsonPrimitive(name))
+            if (mimeType != null) put("mimeType", kotlinx.serialization.json.JsonPrimitive(mimeType))
+            if (parents != null) put("parents", kotlinx.serialization.json.JsonArray(parents.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            if (appProperties != null) {
+                put("appProperties", JsonObject(appProperties.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }))
+            }
+        },
+    )
+
+    private fun multipart(meta: JsonObject, text: String): Pair<ByteArray, String> {
+        val boundary = "buh" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val body = buildString {
+            append("--").append(boundary).append("\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(meta.toString()).append("\r\n")
+            append("--").append(boundary).append("\r\n")
+            append("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
+            append(text).append("\r\n")
+            append("--").append(boundary).append("--")
+        }
+        return body.toByteArray(Charsets.UTF_8) to "multipart/related; boundary=$boundary"
+    }
+
     private companion object {
         const val TASKS = "https://tasks.googleapis.com/tasks/v1"
         const val CALENDAR = "https://www.googleapis.com/calendar/v3"
+        const val DRIVE = "https://www.googleapis.com/drive/v3"
+        const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
+        const val FILE_FIELDS = "id,name,modifiedTime,parents,appProperties"
     }
 }
