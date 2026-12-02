@@ -1,5 +1,6 @@
 package studio.ai.buh
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -10,10 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import studio.ai.buh.notify.Notifications
 import studio.ai.buh.state.BuhViewModel
 import studio.ai.buh.ui.shell.AppShell
 import studio.ai.buh.ui.theme.BuhTheme
@@ -21,8 +25,12 @@ import studio.ai.buh.ui.theme.BuhTheme
 class MainActivity : ComponentActivity() {
     private val vm: BuhViewModel by viewModels()
 
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { vm.onSystemStatusMaybeChanged() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Notifications.ensureChannels(this)
         publishLauncherShortcuts()
         if (savedInstanceState == null) handleIntent(intent)
 
@@ -34,6 +42,11 @@ class MainActivity : ComponentActivity() {
                 else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 onDispose { }
+            }
+            LaunchedEffect(state.notificationPermissionRequest) {
+                if (state.notificationPermissionRequest > 0 && !Notifications.canPost(this@MainActivity)) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
             BuhTheme(state.decisions.visualStyle, state.isDark, state.decisions.accentColor) {
                 AppShell(state, vm, onExit = { finish() })
@@ -49,6 +62,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshToday()
+        // Returning from system settings (notifications, exact alarms, battery) may have changed things.
+        vm.onSystemStatusMaybeChanged()
     }
 
     /** Flush-on-hide (requirement 4.4): write pending changes as soon as the app leaves the screen. */
@@ -59,6 +74,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         vm.handleShortcut(intent?.getStringExtra(EXTRA_SHORTCUT))
+        intent?.getStringExtra(EXTRA_OPEN_TASK)?.let { vm.openTask(it) }
     }
 
     /** New Task / New Note / New Event launcher shortcuts with the web app's 192px icons. */
@@ -85,5 +101,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SHORTCUT = "shortcut"
+        const val EXTRA_OPEN_TASK = "openTask"
     }
 }

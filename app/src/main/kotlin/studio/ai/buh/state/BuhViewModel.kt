@@ -20,6 +20,12 @@ import java.io.File
 import studio.ai.buh.BuildConfig
 import studio.ai.buh.logic.AccentColors
 import studio.ai.buh.logic.DateKeys
+import studio.ai.buh.logic.DateLabels
+import studio.ai.buh.logic.ReminderSchedule
+import studio.ai.buh.notify.Notifications
+import studio.ai.buh.notify.ReminderBus
+import studio.ai.buh.notify.ReminderEvent
+import studio.ai.buh.notify.ReminderScheduler
 import studio.ai.buh.logic.Ids
 import studio.ai.buh.logic.InitialData
 import studio.ai.buh.logic.QuickAdd
@@ -74,6 +80,10 @@ data class UiState(
     val noteShiftMode: Boolean = false,
     /** A freshly created note whose title should take focus. */
     val focusTitleNoteId: String? = null,
+    /** Incremented to ask the activity for the POST_NOTIFICATIONS permission. */
+    val notificationPermissionRequest: Int = 0,
+    /** Incremented when permission / alarm state may have changed, so Settings re-reads it. */
+    val systemStatusVersion: Int = 0,
 )
 
 /** NotesScreen: `notes.find(selected) || notes[0]` */
@@ -119,6 +129,17 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     fun flushNow() = store.save(_state.value.toPersisted())
 
     init {
+        // Re-arm reminder alarms 150ms after task/settings changes (web: SYNC_LOCAL_REMINDERS debounce).
+        viewModelScope.launch {
+            _state.map { it.tasks to it.settings }
+                .distinctUntilChanged()
+                .debounce(150)
+                .collect { (tasks, settings) -> withContext(Dispatchers.IO) { ReminderScheduler.reschedule(app, tasks, settings) } }
+        }
+        // Alarm fired / Snooze / Done while the app is running.
+        viewModelScope.launch {
+            ReminderBus.events.collect { onReminderEvent(it) }
+        }
         // Debounced save (450ms, like the web's debounced cloud writes) whenever persisted fields change.
         viewModelScope.launch {
             _state.map { it.toPersisted() }
@@ -138,6 +159,72 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---- Reminders ----------------------------------------------------------------------------
+
+    private fun onReminderEvent(event: ReminderEvent) {
+        when (event) {
+            is ReminderEvent.Fired -> _state.update { s ->
+                s.copy(tasks = ReminderSchedule.markFired(s.tasks, event.taskId, event.reminderId, event.atMs))
+            }
+            is ReminderEvent.Snooze -> {
+                val title = _state.value.tasks.firstOrNull { it.id == event.taskId }?.title
+                _state.update { s ->
+                    s.copy(
+                        tasks = ReminderSchedule.snooze(
+                            s.tasks, event.taskId, event.reminderId, event.atMs, ReminderSchedule.snoozedReminder(event.atMs),
+                        ),
+                    )
+                }
+                if (title != null) flashToast("Snoozed \"$title\" for ${ReminderSchedule.SNOOZE_MINUTES}m")
+            }
+            is ReminderEvent.Done -> {
+                var message: String? = null
+                _state.update { s ->
+                    val result = ReminderSchedule.done(s.tasks, event.taskId, event.atMs, Instant.ofEpochMilli(event.atMs).toString())
+                    val title = result.title
+                    val next = result.next
+                    if (title != null) {
+                        message = if (next != null) {
+                            val label = DateLabels.formatRelativeTaskDate(next.dateKey, includeMonthDayForRelative = true).label
+                            "Done · next \"${title.ifEmpty { "Task" }}\" on $label"
+                        } else {
+                            "Marked \"${title.ifEmpty { "Task" }}\" done"
+                        }
+                    }
+                    s.copy(tasks = result.tasks)
+                }
+                message?.let { flashToast(it) }
+            }
+        }
+    }
+
+    private fun flashToast(message: String, millis: Long = 2600) {
+        showToast(message)
+        viewModelScope.launch {
+            delay(millis)
+            _state.update { if (it.toast == message) it.copy(toast = null) else it }
+        }
+    }
+
+    /** Notification tap → open the task. */
+    fun openTask(id: String) = _state.update {
+        it.copy(activeScreen = ScreenId.Tasks, selectedTaskId = id, searchOpen = false, quickAddOpen = false)
+    }
+
+    fun requestNotificationPermission() = _state.update { it.copy(notificationPermissionRequest = it.notificationPermissionRequest + 1) }
+
+    fun onSystemStatusMaybeChanged() {
+        _state.update { it.copy(systemStatusVersion = it.systemStatusVersion + 1) }
+        val s = _state.value
+        viewModelScope.launch(Dispatchers.IO) { ReminderScheduler.reschedule(getApplication(), s.tasks, s.settings) }
+    }
+
+    fun sendTestNotification() = Notifications.postTest(getApplication(), silent = !_state.value.settings.reminderSound)
+
+    fun setTaskRemindersEnabled(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(taskRemindersEnabled = on)) }
+
+    fun setReminderSound(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(reminderSound = on)) }
 
     fun refreshToday() {
         val key = DateKeys.todayKey()
@@ -243,6 +330,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             nlpEnabled = s.settings.nlpQuickParse,
         ) ?: return false
         _state.update { it.copy(tasks = it.tasks + task, quickAddOpen = false) }
+        // Web: ask for notification permission when a quick-added task carries reminders.
+        if (!task.reminders.isNullOrEmpty() && !Notifications.canPost(getApplication())) requestNotificationPermission()
         return true
     }
 

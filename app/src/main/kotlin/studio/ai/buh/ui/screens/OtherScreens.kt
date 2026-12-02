@@ -2,7 +2,18 @@
 
 package studio.ai.buh.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import studio.ai.buh.notify.Notifications
+import studio.ai.buh.notify.ReminderScheduler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -157,22 +168,103 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
             SectionLabel("Coming next")
             NotPortedYet(
                 "Not ported yet",
-                "Task lists & note folders, completed-task history, notifications, buh. Cloud sync, Google Calendar & Tasks, and TickTick export.",
+                "Task lists & note folders, completed-task history, notification debug logs, buh. Cloud sync, Google Calendar & Tasks, and TickTick export.",
             )
         }
     }
+    val notifications: @Composable () -> Unit = { NotificationsSection(state, vm) }
 
     Column(Modifier.fillMaxSize().padding(start = if (inner) 16.dp else 14.dp, end = if (inner) 16.dp else 14.dp, top = 10.dp)) {
         Text("Settings", style = headingStyle(Buh.shapes.headingSize, c.text900), modifier = Modifier.padding(bottom = 10.dp))
         if (inner) {
+            // Web two-column split: left = capture + appearance, right = notifications + sync.
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { appearance() }
-                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { pending() }
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    notifications()
+                    pending()
+                }
             }
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 appearance()
+                notifications()
                 pending()
+            }
+        }
+    }
+}
+
+/** SettingsScreen.tsx → Notifications. */
+@Composable
+private fun NotificationsSection(state: UiState, vm: BuhViewModel) {
+    val c = Buh.colors
+    val context = LocalContext.current
+    val allowed = remember(state.systemStatusVersion) { Notifications.canPost(context) }
+    val exact = remember(state.systemStatusVersion) { ReminderScheduler.canScheduleExact(context) }
+    var askedOnce by rememberSaveable { mutableStateOf(false) }
+    fun open(intent: Intent) = runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("Notifications")
+        Column(Modifier.fillMaxWidth().buhCard()) {
+            SettingRow(
+                "System notifications",
+                if (allowed) "Allowed · Reminders show in the Android notification shade" else "Not allowed · Enable to receive reminders",
+            ) {
+                if (allowed) {
+                    Chip("Send test", ChipTone.AccentSoft, { vm.sendTestNotification() }, size = 13f,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+                } else {
+                    Chip("Enable", ChipTone.Accent, {
+                        if (!askedOnce) {
+                            askedOnce = true
+                            vm.requestNotificationPermission()
+                        } else {
+                            // Android stops showing the prompt after two refusals: open the app's notification settings.
+                            open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                        }
+                    }, size = 13f, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+                }
+            }
+            Hairline()
+            SettingRow("Task reminder alerts", "Notify at relative offsets and exact reminder times") {
+                Toggle(state.settings.taskRemindersEnabled) { vm.setTaskRemindersEnabled(it) }
+            }
+            Hairline()
+            SettingRow("Alert sound chime", "Play a soft chime when a reminder triggers") {
+                Toggle(state.settings.reminderSound) { vm.setReminderSound(it) }
+            }
+            Hairline()
+            SettingRow(
+                "Exact alarm timing",
+                if (exact) "On · reminders fire on the minute" else "Off · Android may delay reminders by a few minutes",
+            ) {
+                if (!exact) {
+                    Chip("Allow", ChipTone.Subtle, {
+                        open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+                    }, size = 13f, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+                }
+            }
+            Hairline()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Android system settings setup", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
+                Text(
+                    "On Samsung, keep reminders on time by adding buh. to Settings → Battery → Background usage limits → " +
+                        "Never sleeping apps, or set its battery usage to Unrestricted.",
+                    style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip("Battery settings", ChipTone.Subtle, {
+                        open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }, size = 12.5f, padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp))
+                    Chip("Notification settings", ChipTone.Subtle, {
+                        open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    }, size = 12.5f, padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp))
+                }
             }
         }
     }
