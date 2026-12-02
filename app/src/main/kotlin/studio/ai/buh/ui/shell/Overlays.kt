@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import studio.ai.buh.logic.DateKeys
+import studio.ai.buh.logic.QuickAdd
 import studio.ai.buh.logic.QuickAddParser
 import studio.ai.buh.logic.ReminderLabels
 import studio.ai.buh.logic.TimeFormats
@@ -183,7 +184,9 @@ fun QuickAddSheet(state: UiState, inner: Boolean, vm: BuhViewModel) {
 
     // fabParsedPreview
     val parsed = remember(text, listChoice, nlp, state.taskLists, defaultInbox, state.todayKey) {
-        QuickAddParser.parse(text, nlp, defaultInbox, state.taskLists, listChoice, ZonedDateTime.now()) { "preview" }
+        QuickAdd.adoptReminderTime(
+            QuickAddParser.parse(text, nlp, defaultInbox, state.taskLists, listChoice, ZonedDateTime.now()) { "preview" },
+        )
     }
     val effectiveList = listChoice ?: parsed.category
     val effectiveRecurrence = if (repeatChoice != null) Recurrence.ruleFromPreset(repeatChoice!!, parsed.dateKey, today) else parsed.recurrence
