@@ -8,7 +8,6 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.using
 import androidx.compose.ui.graphics.graphicsLayer
 import studio.ai.buh.ui.components.buhCard
 import androidx.compose.animation.fadeIn

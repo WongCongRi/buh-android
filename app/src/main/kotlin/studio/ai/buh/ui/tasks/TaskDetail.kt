@@ -159,7 +159,6 @@ private fun TitleBlock(task: TaskItem, timeFormat: TimeFormat, today: LocalDate,
             Modifier.padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             val meta = bodyStyle(13f, c.text500, tabular = true, leading = Leading.TIGHT)
             val dateLabel = if (task.dateKey.isNotEmpty() && !task.isInbox)
@@ -228,7 +227,6 @@ private fun ScheduleCard(task: TaskItem, timeFormat: TimeFormat, today: LocalDat
                 Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Chip("Today", if (scheduledKey == todayKey) ChipTone.Accent else ChipTone.OnSubtle, { onUpdate(task.copy(dateKey = todayKey, isInbox = false)) })
                 Chip("Tmrw", if (scheduledKey == tomorrowKey) ChipTone.Accent else ChipTone.OnSubtle, { onUpdate(task.copy(dateKey = tomorrowKey, isInbox = false)) })
@@ -249,7 +247,6 @@ private fun ScheduleCard(task: TaskItem, timeFormat: TimeFormat, today: LocalDat
                 Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 val parts = TimeFormats.parseTo24hParts(task.timeLabel)
                 MonoButton(
