@@ -69,6 +69,21 @@ object DriveNotes {
         return blocks.ifEmpty { listOf(NoteBlock(newId(0), NoteBlockType.Paragraph, "")) }
     }
 
+    /**
+     * The folder a note is shown in (NotesScreen.tsx `resolveFolder`): its own folder if that
+     * folder exists, otherwise the first folder. Drive uses the same folder the app shows.
+     */
+    fun resolveFolder(folder: String, folders: List<String>): String =
+        if (folder in folders) folder else folders.firstOrNull() ?: folder.trim().ifEmpty { "Notes" }
+
     /** What is written to Drive for a note; equal keys need no upload. */
-    fun pushKey(note: NoteItem): String = listOf(docTitle(note), note.folder.trim(), toPlainText(note)).joinToString("\u0001")
+    fun pushKey(note: NoteItem, folders: List<String>): String =
+        listOf(docTitle(note), resolveFolder(note.folder, folders), toPlainText(note)).joinToString("\u0001")
+
+    /** A synced key with its folder renamed (so a folder rename doesn't re-upload every note). */
+    fun renameFolderInKey(key: String, old: String, new: String): String {
+        val parts = key.split("\u0001", limit = 3)
+        if (parts.size != 3 || parts[1] != old) return key
+        return listOf(parts[0], new, parts[2]).joinToString("\u0001")
+    }
 }

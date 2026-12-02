@@ -6,6 +6,16 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,6 +171,8 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                     Toggle(state.settings.hingeAwareSplit) { vm.setHingeAwareSplit(it) }
                 }
             }
+            Spacer(Modifier.size(8.dp))
+            OrganizationSection(state, vm)
         }
     }
     val pending: @Composable () -> Unit = {
@@ -168,7 +180,7 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
             SectionLabel("Coming next")
             NotPortedYet(
                 "Not ported yet",
-                "Task lists & note folders, completed-task history, notification debug logs, and TickTick export.",
+                "Completed-task history, notification debug logs, and TickTick export.",
             )
         }
     }
@@ -371,6 +383,167 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                 Text(it, style = bodyStyle(12.5f, c.danger, leading = Leading.SNUG), modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             }
         }
+    }
+}
+
+/** SettingsScreen.tsx → Organization: task lists and note folders (both collapsed by default). */
+@Composable
+private fun OrganizationSection(state: UiState, vm: BuhViewModel) {
+    val folders = state.noteFolders
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("Organization")
+        NameListCard(
+            title = "Task Lists",
+            icon = Lucide.ListIcon,
+            unit = "list" to "lists",
+            reorderHint = "Use the arrows to reorder task lists",
+            placeholder = "New list name...",
+            names = state.taskLists,
+            count = { name -> state.tasks.count { it.category == name } },
+            onAdd = vm::addList,
+            onRename = vm::renameList,
+            onDelete = vm::deleteList,
+            onMove = vm::reorderList,
+        )
+        NameListCard(
+            title = "Note Folders",
+            icon = Lucide.Folder,
+            unit = "folder" to "folders",
+            reorderHint = "Use the arrows to reorder note folders",
+            placeholder = "New folder name...",
+            names = folders,
+            count = { name -> state.notes.count { studio.ai.buh.logic.DriveNotes.resolveFolder(it.folder, folders) == name } },
+            onAdd = vm::addNoteFolder,
+            onRename = vm::renameNoteFolder,
+            onDelete = vm::deleteNoteFolder,
+            onMove = vm::reorderNoteFolder,
+        )
+    }
+}
+
+@Composable
+private fun NameListCard(
+    title: String,
+    icon: ImageVector,
+    unit: Pair<String, String>,
+    reorderHint: String,
+    placeholder: String,
+    names: List<String>,
+    count: (String) -> Int,
+    onAdd: (String) -> Unit,
+    onRename: (String, String) -> Unit,
+    onDelete: (String) -> Unit,
+    onMove: (Int, Int) -> Unit,
+) {
+    val c = Buh.colors
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var draft by rememberSaveable { mutableStateOf("") }
+    var newName by rememberSaveable { mutableStateOf("") }
+    fun commitRename() {
+        val old = editing ?: return
+        if (draft.isNotBlank() && draft.trim() != old) onRename(old, draft)
+        editing = null
+    }
+    fun commitAdd() {
+        if (newName.isBlank()) return
+        onAdd(newName)
+        newName = ""
+    }
+
+    Column(Modifier.fillMaxWidth().buhCard()) {
+        Row(
+            Modifier.fillMaxWidth().plainClickable { expanded = !expanded; editing = null }.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, Modifier.size(18.dp), tint = c.text500)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
+                Text(
+                    if (expanded) reorderHint
+                    else "${names.size} ${if (names.size == 1) unit.first else unit.second} · ${names.joinToString(", ")}",
+                    style = bodyStyle(12.5f, c.text500, leading = Leading.TIGHT),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(if (expanded) Lucide.ChevronUp else Lucide.ChevronDown, if (expanded) "Collapse" else "Expand", Modifier.size(18.dp), tint = c.text400)
+        }
+        if (!expanded) return@Column
+        Hairline()
+        names.forEachIndexed { i, name ->
+            if (i > 0) Hairline()
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (editing == name) {
+                    val focus = remember { FocusRequester() }
+                    NameField(draft, { draft = it }, name, Modifier.weight(1f).focusRequester(focus), ::commitRename)
+                    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                    IconAction(Lucide.Check, "Save name") { commitRename() }
+                    IconAction(Lucide.X, "Cancel") { editing = null }
+                } else {
+                    Text(
+                        name,
+                        style = bodyStyle(14.5f, c.text900, leading = Leading.SNUG),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("${count(name)}", style = bodyStyle(12.5f, c.text400, tabular = true))
+                    Spacer(Modifier.weight(1f))
+                    IconAction(Lucide.ArrowUp, "Move $name up", enabled = i > 0) { onMove(i, i - 1) }
+                    IconAction(Lucide.ArrowDown, "Move $name down", enabled = i < names.lastIndex) { onMove(i, i + 1) }
+                    IconAction(Lucide.Pencil, "Rename $name") { editing = name; draft = name }
+                    if (names.size > 1) IconAction(Lucide.Trash2, "Delete $name", tint = c.danger) { onDelete(name) }
+                }
+            }
+        }
+        Hairline()
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NameField(newName, { newName = it }, placeholder, Modifier.weight(1f), ::commitAdd)
+            Spacer(Modifier.width(8.dp))
+            Chip("+ Add", if (newName.isBlank()) ChipTone.Subtle else ChipTone.AccentSoft, { commitAdd() }, size = 13f,
+                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun NameField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier, onDone: () -> Unit) {
+    val c = Buh.colors
+    Box(
+        modifier.clip(Buh.shapes.button).background(c.subtle).padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (value.isEmpty()) Text(placeholder, style = bodyStyle(14f, c.text400), maxLines = 1)
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = bodyStyle(14f, c.text900),
+            cursorBrush = SolidColor(c.accentText),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun IconAction(icon: ImageVector, description: String, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
+    val c = Buh.colors
+    Box(
+        Modifier.size(36.dp).clip(CircleShape).plainClickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, Modifier.size(16.dp), tint = if (!enabled) c.text300 else tint ?: c.text500)
     }
 }
 

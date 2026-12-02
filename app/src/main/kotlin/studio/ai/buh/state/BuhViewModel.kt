@@ -865,4 +865,99 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             collapsedFolders = s.collapsedFolders - folder,
         )
     }
+
+    // ---- Settings → Organization: task lists and note folders (App.tsx handlers) -------------
+
+    private fun <T> List<T>.moved(from: Int, to: Int): List<T>? {
+        if (from == to || from !in indices || to !in indices) return null
+        return toMutableList().apply { add(to, removeAt(from)) }
+    }
+
+    /** handleAddList: trimmed, not "Inbox", no case-insensitive duplicate. */
+    fun addList(name: String) = _state.update { s ->
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.equals("inbox", ignoreCase = true)) return@update s
+        if (s.taskLists.any { it.equals(clean, ignoreCase = true) }) s else s.copy(taskLists = s.taskLists + clean)
+    }
+
+    /**
+     * handleRenameList: tasks in the list and events with that calendar name follow the new name.
+     * A synced Google Task list is renamed in place (not re-created).
+     */
+    fun renameList(oldName: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean.equals("inbox", ignoreCase = true) || clean == oldName) return
+        val s0 = _state.value
+        if (oldName !in s0.taskLists || s0.taskLists.any { it.equals(clean, ignoreCase = true) && it != oldName }) return
+        viewModelScope.launch {
+            GoogleSync.renameTaskList(oldName, clean) {
+                _state.update { s ->
+                    s.copy(
+                        taskLists = s.taskLists.map { if (it == oldName) clean else it },
+                        tasks = s.tasks.map { t ->
+                            if (t.category != oldName) t
+                            else t.copy(category = clean, googleTaskListTitle = if (t.source == ItemSource.Google) clean else t.googleTaskListTitle)
+                        },
+                        events = s.events.map { if (it.calendarName == oldName) it.copy(calendarName = clean) else it },
+                    )
+                }
+            }
+        }
+    }
+
+    /** handleDeleteList: its tasks go to Inbox, its events to the first remaining list. Never the last list. */
+    fun deleteList(name: String) = _state.update { s ->
+        val remaining = s.taskLists.filter { it != name }
+        if (remaining.isEmpty() || remaining.size == s.taskLists.size) return@update s
+        s.copy(
+            taskLists = remaining,
+            tasks = s.tasks.map { if (it.category == name) it.copy(category = "Inbox") else it },
+            events = s.events.map { if (it.calendarName == name) it.copy(calendarName = remaining.first()) else it },
+        )
+    }
+
+    fun reorderList(from: Int, to: Int) = _state.update { s ->
+        s.taskLists.moved(from, to)?.let { s.copy(taskLists = it) } ?: s
+    }
+
+    /** handleAddNoteFolder: trimmed, no case-insensitive duplicate. */
+    fun addNoteFolder(name: String) = _state.update { s ->
+        val clean = name.trim()
+        if (clean.isEmpty() || s.noteFolders.any { it.equals(clean, ignoreCase = true) }) s
+        else s.copy(noteFolders = s.noteFolders + clean)
+    }
+
+    /** handleRenameNoteFolder: its notes and collapsed state follow; the Drive folder is renamed in place. */
+    fun renameNoteFolder(oldName: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean == oldName) return
+        val s0 = _state.value
+        if (oldName !in s0.noteFolders || s0.noteFolders.any { it.equals(clean, ignoreCase = true) && it != oldName }) return
+        viewModelScope.launch {
+            GoogleSync.renameNoteFolder(oldName, clean) {
+                _state.update { s ->
+                    s.copy(
+                        noteFolders = s.noteFolders.map { if (it == oldName) clean else it },
+                        notes = s.notes.map { if (it.folder == oldName) it.copy(folder = clean) else it },
+                        collapsedFolders = s.collapsedFolders.map { if (it == oldName) clean else it }.toSet(),
+                    )
+                }
+            }
+        }
+    }
+
+    /** handleDeleteNoteFolder: its notes move to the first remaining folder. Never the last folder. */
+    fun deleteNoteFolder(name: String) = _state.update { s ->
+        val remaining = s.noteFolders.filter { it != name }
+        if (remaining.isEmpty() || remaining.size == s.noteFolders.size) return@update s
+        s.copy(
+            noteFolders = remaining,
+            notes = s.notes.map { if (it.folder == name) it.copy(folder = remaining.first()) else it },
+            collapsedFolders = s.collapsedFolders - name,
+        )
+    }
+
+    fun reorderNoteFolder(from: Int, to: Int) = _state.update { s ->
+        s.noteFolders.moved(from, to)?.let { s.copy(noteFolders = it) } ?: s
+    }
 }

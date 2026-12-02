@@ -49,6 +49,20 @@ class DriveNotesTest {
     }
 
     @Test
+    fun notesInAMissingFolderUseTheFolderTheAppShows() {
+        // A note stored as "Product" but no "Product" folder exists: shown under (and synced to) the first folder.
+        val folders = listOf("Personal", "Work")
+        assertEquals("Personal", DriveNotes.resolveFolder("Product", folders))
+        assertEquals("Work", DriveNotes.resolveFolder("Work", folders))
+        val key = DriveNotes.pushKey(note.copy(folder = "Product"), folders)
+        assertEquals(DriveNotes.pushKey(note, folders), key)
+        assertEquals(
+            DriveNotes.pushKey(note.copy(folder = "Home"), listOf("Home")),
+            DriveNotes.renameFolderInKey(DriveNotes.pushKey(note, folders), "Personal", "Home"),
+        )
+    }
+
+    @Test
     fun draftsAreNotUploaded() {
         assertTrue(DriveNotes.isEmpty(note.copy(title = " ", blocks = listOf(NoteBlock("x", NoteBlockType.Paragraph, "")))))
         assertEquals("Untitled Note", DriveNotes.docTitle(note.copy(title = "")))

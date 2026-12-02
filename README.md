@@ -83,10 +83,13 @@ With the secrets set, CI also produces a signed `.aab` (for Play) and a signed `
 - Deleting a note moves its Doc to Drive's trash, where it can be restored. A note with an unsent edit here wins over a Docs edit.
 - The note open in the editor is uploaded when you leave it.
 - Needs the **Google Drive API** enabled in the Google Cloud project.
+- A note goes into the Drive folder the app shows it in. A note whose folder no longer exists is shown under the first folder, so its Doc goes there too.
+
+**Task lists & note folders (added):** Settings → Organization works like the web app: add, rename, reorder with arrows, and delete. You can't delete the last one. Renaming a list renames its Google Task list in place, and renaming a folder renames its Drive folder in place, so nothing is duplicated or uploaded again.
 
 **Not ported yet:**
 - FCM.
-- Lookup; most of Settings (lists/folders, history, debug logs, export).
+- Lookup; parts of Settings (history, debug logs, export).
 - Live Markdown rendering in notes (the toggle is stored only); drag-to-reorder notes.
 
 ## Building locally (optional)

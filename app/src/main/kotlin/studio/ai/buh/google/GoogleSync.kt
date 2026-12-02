@@ -100,6 +100,10 @@ data class GoogleSyncMeta(
     val noteBase: Map<String, NoteRemote> = emptyMap(),
     /** notes deleted here (their Docs were trashed); never re-imported */
     val deletedNotes: List<String> = emptyList(),
+    /** Google Task list id → new title (a buh. list renamed here; sent on the next run) */
+    val pendingListRenames: Map<String, String> = emptyMap(),
+    /** Drive folder id → new name (a note folder renamed here; sent on the next run) */
+    val pendingFolderRenames: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -186,8 +190,51 @@ object GoogleSync {
         publish { it.copy(connecting = false, error = null) }
     }
 
-    private fun GoogleSyncMeta.clearDrive() =
-        copy(driveNotes = false, driveRootId = null, driveFolders = emptyMap(), noteBase = emptyMap(), deletedNotes = emptyList())
+    private fun GoogleSyncMeta.clearDrive() = copy(
+        driveNotes = false, driveRootId = null, driveFolders = emptyMap(), noteBase = emptyMap(),
+        deletedNotes = emptyList(), pendingFolderRenames = emptyMap(),
+    )
+
+    /**
+     * A buh. task list was renamed. [applyLocal] renames it in the app; it runs under the sync
+     * lock together with the bookkeeping, so no run sees the new name as "moved to a new list".
+     * The matching Google Task list is renamed in place on the next run.
+     */
+    suspend fun renameTaskList(old: String, new: String, applyLocal: () -> Unit) = mutex.withLock {
+        if (meta.connected) {
+            val list = meta.taskLists.firstOrNull { it.title.equals(old, ignoreCase = true) }
+            fun TaskItem.renamed() = if (category.equals(old, ignoreCase = true)) {
+                copy(category = new, googleTaskListTitle = if (source == ItemSource.Google) new else googleTaskListTitle)
+            } else this
+            meta = meta.copy(
+                taskLists = meta.taskLists.map { if (it == list) it.copy(title = new) else it },
+                taskBase = meta.taskBase.mapValues { it.value.renamed() },
+                createdTasks = meta.createdTasks.mapValues { (_, c) ->
+                    if (c.listTitle.equals(old, ignoreCase = true)) c.copy(listTitle = new) else c
+                },
+                pendingListRenames = if (list != null) meta.pendingListRenames + (list.id to new) else meta.pendingListRenames,
+            )
+            saveMeta()
+        }
+        applyLocal()
+    }
+
+    /**
+     * A note folder was renamed. Its Drive folder is renamed in place on the next run; the
+     * notes in it aren't uploaded again.
+     */
+    suspend fun renameNoteFolder(old: String, new: String, applyLocal: () -> Unit) = mutex.withLock {
+        if (meta.driveNotes) {
+            val folderId = meta.driveFolders[old]
+            meta = meta.copy(
+                driveFolders = if (folderId != null) meta.driveFolders - old + (new to folderId) else meta.driveFolders,
+                noteBase = meta.noteBase.mapValues { (_, b) -> b.copy(key = DriveNotes.renameFolderInKey(b.key, old, new)) },
+                pendingFolderRenames = if (folderId != null) meta.pendingFolderRenames + (folderId to new) else meta.pendingFolderRenames,
+            )
+            saveMeta()
+        }
+        applyLocal()
+    }
 
     /**
      * Notes → Google Drive on/off. Turning it on adds the drive.file scope (one approval);
@@ -271,6 +318,7 @@ object GoogleSync {
         val tasks = s.tasks.filter { it.source == ItemSource.Google }
         val events = s.events.filter { it.source == ItemSource.Google }
         if (s.settings.googleTasksSync) {
+            if (meta.pendingListRenames.isNotEmpty()) return true
             if (tasks.any { GoogleMapping.isOffline(it.googleTaskId) }) return true
             if (tasks.any { t -> meta.taskBase[t.id]?.let { GoogleMapping.pushKey(it) != GoogleMapping.pushKey(t) } == true }) return true
             val ids = tasks.mapTo(HashSet()) { it.id }
@@ -282,10 +330,11 @@ object GoogleSync {
             if (meta.eventBase.keys.any { it !in ids }) return true
         }
         if (meta.driveNotes) {
+            if (meta.pendingFolderRenames.isNotEmpty()) return true
             for (n in s.notes) {
                 if (n.id == s.editingNoteId || DriveNotes.isEmpty(n)) continue
                 val base = meta.noteBase[n.id] ?: return true
-                if (base.key != DriveNotes.pushKey(n)) return true
+                if (base.key != DriveNotes.pushKey(n, s.noteFolders)) return true
             }
             val ids = s.notes.mapTo(HashSet()) { it.id }
             if (meta.noteBase.keys.any { it !in ids }) return true
@@ -366,6 +415,16 @@ object GoogleSync {
         host.write { s -> s.copy(tasks = s.tasks.map { if (it.id == id) transform(it) else it }) }
 
     private suspend fun pushTasks(api: GoogleApi, host: GoogleHost, format: TimeFormat) {
+        // Lists renamed in buh. → rename the Google Task list itself (tasks stay where they are).
+        for ((listId, title) in meta.pendingListRenames) {
+            try {
+                api.renameTaskList(listId, title)
+            } catch (e: GoogleApiException) {
+                if (e.status !in 400..499) continue // retried next run
+            }
+            meta = meta.copy(pendingListRenames = meta.pendingListRenames - listId)
+            saveMeta()
+        }
         var lists = meta.taskLists
 
         suspend fun resolveList(title: String?): GoogleMapping.TaskList {
@@ -574,6 +633,17 @@ object GoogleSync {
      * here wins over a Docs edit, like tasks.
      */
     private suspend fun syncNotes(api: GoogleApi, host: GoogleHost, pull: Boolean) {
+        // 0) Folders renamed in buh. → rename the Drive folder itself (its Docs stay inside).
+        for ((folderId, name) in meta.pendingFolderRenames) {
+            try {
+                api.renameFile(folderId, name)
+            } catch (e: GoogleApiException) {
+                if (e.status !in 400..499) continue // retried next run
+            }
+            meta = meta.copy(pendingFolderRenames = meta.pendingFolderRenames - folderId)
+            saveMeta()
+        }
+
         // 1) What buh. already has in Drive (drive.file: only buh.'s own folders and Docs).
         val folders = api.driveFiles(DriveNotes.FOLDER_MIME)
         val rootId = folders.firstOrNull { it.appProp(DriveNotes.PROP_ROOT) == "1" }?.str("id")
@@ -600,11 +670,17 @@ object GoogleSync {
         }
 
         val snap = host.read()
+        // A note's Drive folder is the folder the app shows it in (a note whose folder no longer
+        // exists is shown under the first folder, so its Doc goes there too).
+        val noteFolders = snap.noteFolders
         // 2) A note that already has a Doc (made on another device) is linked, not duplicated.
         for (n in snap.notes) {
             if (meta.noteBase.containsKey(n.id)) continue
             val doc = docByNote[n.id] ?: continue
-            val link = NoteRemote(doc.str("id")!!, doc.parentId() ?: rootId, DriveNotes.pushKey(n), doc.str("modifiedTime").orEmpty())
+            // Linked with the Doc's actual folder, so a Doc in the wrong folder is moved.
+            val docFolder = doc.parentId()?.let { folderNames[it] }.orEmpty()
+            val key = DriveNotes.renameFolderInKey(DriveNotes.pushKey(n, noteFolders), DriveNotes.resolveFolder(n.folder, noteFolders), docFolder)
+            val link = NoteRemote(doc.str("id")!!, doc.parentId() ?: rootId, key, doc.str("modifiedTime").orEmpty())
             meta = meta.copy(noteBase = meta.noteBase + (n.id to link))
         }
 
@@ -612,11 +688,11 @@ object GoogleSync {
         val pushed = HashSet<String>()
         for (n in snap.notes) {
             if (n.id == snap.editingNoteId || DriveNotes.isEmpty(n)) continue
-            val key = DriveNotes.pushKey(n)
+            val key = DriveNotes.pushKey(n, noteFolders)
             val base = meta.noteBase[n.id]
             if (base != null && base.key == key) continue
             try {
-                val fid = folderId(n.folder)
+                val fid = folderId(DriveNotes.resolveFolder(n.folder, noteFolders))
                 val title = DriveNotes.docTitle(n)
                 val text = DriveNotes.toPlainText(n)
                 val updated = base?.let {
@@ -673,22 +749,28 @@ object GoogleSync {
                     blocks = DriveNotes.fromPlainText(text, emptyList(), ::blockId),
                 )
                 imports += note
-                meta = meta.copy(noteBase = meta.noteBase + (noteId to NoteRemote(fileId, doc.parentId() ?: rootId, DriveNotes.pushKey(note), modified)))
+                val foldersAfter = if (note.folder in current.noteFolders) current.noteFolders else current.noteFolders + note.folder
+                meta = meta.copy(noteBase = meta.noteBase + (noteId to NoteRemote(fileId, doc.parentId() ?: rootId, DriveNotes.pushKey(note, foldersAfter), modified)))
                 continue
             }
             if (base.fileId != fileId || modified == base.modifiedTime || local == null) continue
             // An unsent edit here (or the note open in the editor) wins over the Docs edit.
-            if (local.id == current.editingNoteId || DriveNotes.pushKey(local) != base.key) continue
+            if (local.id == current.editingNoteId || DriveNotes.pushKey(local, current.noteFolders) != base.key) continue
             val text = api.exportText(fileId) ?: continue
             val note = local.copy(
                 title = doc.str("name") ?: local.title,
-                folder = folderName ?: local.folder,
+                // A Doc moved to another buh. folder in Drive moves the note; anything else keeps its folder.
+                folder = folderName?.takeIf { it in current.noteFolders && it != DriveNotes.resolveFolder(local.folder, current.noteFolders) }
+                    ?: local.folder,
                 updatedAt = "Edited in Google Docs",
                 blocks = DriveNotes.fromPlainText(text, local.blocks, ::blockId),
             )
             updates[noteId] = note
+            val newKey = DriveNotes.pushKey(note, current.noteFolders)
+            // Still in a folder that isn't a buh. folder: keep the old key so it's moved back next run.
+            val keptKey = if (folderName == DriveNotes.resolveFolder(note.folder, current.noteFolders)) newKey else base.key
             meta = meta.copy(
-                noteBase = meta.noteBase + (noteId to base.copy(folderId = doc.parentId() ?: base.folderId, key = DriveNotes.pushKey(note), modifiedTime = modified)),
+                noteBase = meta.noteBase + (noteId to base.copy(folderId = doc.parentId() ?: base.folderId, key = keptKey, modifiedTime = modified)),
             )
         }
         val remoteFileIds = docs.mapNotNullTo(HashSet()) { it.str("id") }
@@ -698,7 +780,7 @@ object GoogleSync {
                 meta = meta.copy(noteBase = meta.noteBase - id)
                 val local = byId[id] ?: continue
                 // Deleted in Drive: delete here too, unless edited here (then it's uploaded again).
-                if (id != current.editingNoteId && DriveNotes.pushKey(local) == b.key) removals += id
+                if (id != current.editingNoteId && DriveNotes.pushKey(local, current.noteFolders) == b.key) removals += id
             }
         }
 

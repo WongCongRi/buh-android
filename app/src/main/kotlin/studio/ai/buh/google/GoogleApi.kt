@@ -191,6 +191,10 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
             ?: throw GoogleApiException(500, "Google Tasks returned an invalid list")
     }
 
+    /** Rename a Google Task list in place. Null when the list no longer exists. */
+    suspend fun renameTaskList(listId: String, title: String): JsonObject? =
+        call("PATCH", "$TASKS/users/@me/lists/${enc(listId)}", JsonObject(mapOf("title" to kotlinx.serialization.json.JsonPrimitive(title))), okMissing = true)
+
     suspend fun tasks(listId: String): List<JsonObject> {
         val out = mutableListOf<JsonObject>()
         var pageToken: String? = null
@@ -277,6 +281,10 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
         val raw = callRaw("PATCH", "$UPLOAD/files/${enc(fileId)}?uploadType=multipart&fields=${enc(FILE_FIELDS)}$parents", bytes, type, okMissing = true)
         return raw?.takeIf { it.isNotBlank() }?.let { json.parseToJsonElement(it).jsonObject }
     }
+
+    /** Rename a Drive file or folder in place. Null when it no longer exists. */
+    suspend fun renameFile(fileId: String, name: String): JsonObject? =
+        call("PATCH", "$DRIVE/files/${enc(fileId)}", JsonObject(mapOf("name" to kotlinx.serialization.json.JsonPrimitive(name))), okMissing = true)
 
     /** Move to Drive's trash (recoverable for 30 days), never a permanent delete. */
     suspend fun trashFile(fileId: String) {
