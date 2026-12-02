@@ -60,7 +60,13 @@ import studio.ai.buh.state.UiState
 import studio.ai.buh.ui.components.Chip
 import studio.ai.buh.ui.components.ChipTone
 import studio.ai.buh.ui.components.EllipsisText
+import studio.ai.buh.ui.components.DragHandle
+import studio.ai.buh.ui.components.DragOverlay
+import studio.ai.buh.ui.components.DragReorderState
 import studio.ai.buh.ui.components.Hairline
+import studio.ai.buh.ui.components.dragContainer
+import studio.ai.buh.ui.components.dragItem
+import studio.ai.buh.ui.components.draggedPlaceholder
 import studio.ai.buh.ui.components.buhCard
 import studio.ai.buh.ui.components.plainClickable
 import studio.ai.buh.ui.icons.Lucide
@@ -130,6 +136,8 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
     val c = Buh.colors
     val appearance: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrganizationSection(state, vm)
+            Spacer(Modifier.size(8.dp))
             SectionLabel("Tasks & Capture")
             Column(Modifier.fillMaxWidth().buhCard()) {
                 SettingRow("Natural language parse", "Highlight and extract times and lists while typing") {
@@ -171,8 +179,6 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                     Toggle(state.settings.hingeAwareSplit) { vm.setHingeAwareSplit(it) }
                 }
             }
-            Spacer(Modifier.size(8.dp))
-            OrganizationSection(state, vm)
         }
     }
     val pending: @Composable () -> Unit = {
@@ -396,7 +402,7 @@ private fun OrganizationSection(state: UiState, vm: BuhViewModel) {
             title = "Task Lists",
             icon = Lucide.ListIcon,
             unit = "list" to "lists",
-            reorderHint = "Use the arrows to reorder task lists",
+            reorderHint = "Drag or use arrows to reorder task lists",
             placeholder = "New list name...",
             names = state.taskLists,
             count = { name -> state.tasks.count { it.category == name } },
@@ -409,7 +415,7 @@ private fun OrganizationSection(state: UiState, vm: BuhViewModel) {
             title = "Note Folders",
             icon = Lucide.Folder,
             unit = "folder" to "folders",
-            reorderHint = "Use the arrows to reorder note folders",
+            reorderHint = "Drag or use arrows to reorder note folders",
             placeholder = "New folder name...",
             names = folders,
             count = { name -> state.notes.count { studio.ai.buh.logic.DriveNotes.resolveFolder(it.folder, folders) == name } },
@@ -456,8 +462,10 @@ private fun NameListCard(
             Modifier.fillMaxWidth().plainClickable { expanded = !expanded; editing = null }.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, Modifier.size(18.dp), tint = c.text500)
-            Spacer(Modifier.width(10.dp))
+            Box(Modifier.size(34.dp).clip(CircleShape).background(c.subtle), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(16.dp), tint = c.text500)
+            }
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
                 Text(
@@ -472,12 +480,27 @@ private fun NameListCard(
         }
         if (!expanded) return@Column
         Hairline()
+        val drag = remember { DragReorderState() }
+        val dragged = drag.draggingKey as? String
+        val others: List<Any> = names.filter { it != dragged }
+        val dropIndex = if (dragged != null) drag.insertionIndex(others) else -1
+        Box(Modifier.fillMaxWidth().dragContainer(drag)) {
+        Column {
         names.forEachIndexed { i, name ->
             if (i > 0) Hairline()
             Row(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().dragItem(drag, name).draggedPlaceholder(drag, name)
+                    .padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (editing != name) {
+                    DragHandle(drag, name, "Drag $name") {
+                        val to = drag.insertionIndex(names.filter { it != name })
+                        if (to != i) onMove(i, to)
+                    }
+                } else {
+                    Spacer(Modifier.width(10.dp))
+                }
                 if (editing == name) {
                     val focus = remember { FocusRequester() }
                     NameField(draft, { draft = it }, name, Modifier.weight(1f).focusRequester(focus), ::commitRename)
@@ -485,22 +508,38 @@ private fun NameListCard(
                     IconAction(Lucide.Check, "Save name") { commitRename() }
                     IconAction(Lucide.X, "Cancel") { editing = null }
                 } else {
-                    Text(
-                        name,
-                        style = bodyStyle(14.5f, c.text900, leading = Leading.SNUG),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("${count(name)}", style = bodyStyle(12.5f, c.text400, tabular = true))
-                    Spacer(Modifier.weight(1f))
+                    // Name + count take the free width, so the controls always sit at the right edge.
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            name,
+                            style = bodyStyle(14.5f, c.text900, leading = Leading.SNUG),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("${count(name)}", style = bodyStyle(12.5f, c.text400, tabular = true))
+                    }
                     IconAction(Lucide.ArrowUp, "Move $name up", enabled = i > 0) { onMove(i, i - 1) }
                     IconAction(Lucide.ArrowDown, "Move $name down", enabled = i < names.lastIndex) { onMove(i, i + 1) }
                     IconAction(Lucide.Pencil, "Rename $name") { editing = name; draft = name }
-                    if (names.size > 1) IconAction(Lucide.Trash2, "Delete $name", tint = c.danger) { onDelete(name) }
+                    if (names.size > 1) IconAction(Lucide.Trash2, "Delete $name") { onDelete(name) }
                 }
             }
+        }
+        }
+        if (dragged != null) {
+            DragOverlay(drag, drag.lineY(others, dropIndex)) {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 14.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(width = 28.dp, height = 40.dp), contentAlignment = Alignment.Center) {
+                        Icon(Lucide.GripVertical, null, Modifier.size(16.dp), tint = c.text600)
+                    }
+                    Text(dragged, style = bodyStyle(14.5f, c.text900, leading = Leading.SNUG), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(8.dp))
+                    Text("${count(dragged)}", style = bodyStyle(12.5f, c.text400, tabular = true))
+                }
+            }
+        }
         }
         Hairline()
         Row(

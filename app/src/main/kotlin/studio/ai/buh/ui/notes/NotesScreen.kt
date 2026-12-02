@@ -65,7 +65,13 @@ import studio.ai.buh.state.UiState
 import studio.ai.buh.state.activeNote
 import studio.ai.buh.ui.components.Chip
 import studio.ai.buh.ui.components.ChipTone
+import studio.ai.buh.ui.components.DragHandle
+import studio.ai.buh.ui.components.DragOverlay
+import studio.ai.buh.ui.components.DragReorderState
 import studio.ai.buh.ui.components.Hairline
+import studio.ai.buh.ui.components.dragContainer
+import studio.ai.buh.ui.components.dragItem
+import studio.ai.buh.ui.components.draggedPlaceholder
 import studio.ai.buh.ui.components.IconAction
 import studio.ai.buh.ui.components.buhCard
 import studio.ai.buh.ui.components.plainClickable
@@ -150,16 +156,35 @@ private fun NoteList(state: UiState, folders: List<String>, actions: NoteActions
             }
         }
         if (shift) {
-            // Web: "Drag notes to shift their order or move between folders." Drag-to-reorder is
-            // not ported yet, so the hint names the arrow buttons that do work.
-            Text("Use the arrows to shift notes or move them between folders.", style = bodyStyle(12.5f, c.text500), modifier = Modifier.padding(horizontal = 2.dp))
+            Text("Drag notes to shift their order or move between folders.", style = bodyStyle(12.5f, c.text500), modifier = Modifier.padding(horizontal = 2.dp))
         }
 
+        // Shift mode: drag a note by its grip to another place or folder (arrows still work).
+        val drag = remember { DragReorderState() }
+        fun folderKey(f: String) = "folder:$f"
+        /** Where the dragged note would land: (folder, index among that folder's other notes, drop line y). */
+        fun dropTarget(): Triple<String, Int, Float?>? {
+            val id = drag.draggingKey as? String ?: return null
+            val folder = (drag.groupAt(folders.map(::folderKey)) as? String)?.removePrefix("folder:") ?: return null
+            val others = byFolder[folder].orEmpty().filter { it.id != id }
+            if (folder in state.collapsedFolders || others.isEmpty()) {
+                return Triple(folder, others.size, drag.boundsOf(folderKey(folder))?.let { it.bottom - 6f })
+            }
+            val keys: List<Any> = others.map { it.id }
+            val index = drag.insertionIndex(keys)
+            return Triple(folder, index, drag.lineY(keys, index))
+        }
+        val target = dropTarget()
+
+        Box(Modifier.fillMaxWidth().dragContainer(drag)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             folders.forEachIndexed { folderIdx, folder ->
                 val notes = byFolder[folder].orEmpty()
                 val collapsed = folder in state.collapsedFolders
-                Column(Modifier.fillMaxWidth().buhCard()) {
+                Column(
+                    Modifier.fillMaxWidth().dragItem(drag, folderKey(folder)).buhCard()
+                        .then(if (target?.first == folder) Modifier.border(1.dp, c.accent, Buh.shapes.card) else Modifier),
+                ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(
                             Modifier.weight(1f).plainClickable { actions.onToggleFolder(folder) },
@@ -197,6 +222,8 @@ private fun NoteList(state: UiState, folders: List<String>, actions: NoteActions
                                 if (shift) {
                                     ShiftRow(
                                         note = note,
+                                        drag = drag,
+                                        onDrop = { dropTarget()?.let { (f, i, _) -> actions.onReorder(note.id, f, i) } },
                                         canUp = idx > 0 || folderIdx > 0,
                                         canDown = idx < notes.lastIndex || folderIdx < folders.lastIndex,
                                         onUp = {
@@ -219,6 +246,26 @@ private fun NoteList(state: UiState, folders: List<String>, actions: NoteActions
                     }
                 }
             }
+        }
+        val dragged = state.notes.firstOrNull { it.id == drag.draggingKey }
+        if (shift && dragged != null) {
+            DragOverlay(drag, target?.third) { DraggedNoteRow(dragged) }
+        }
+        }
+    }
+}
+
+@Composable
+private fun DraggedNoteRow(note: NoteItem) {
+    val c = Buh.colors
+    val s = Buh.shapes
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = s.rowPaddingH, top = s.rowPaddingV, bottom = s.rowPaddingV), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 28.dp, height = 40.dp), contentAlignment = Alignment.Center) {
+            Icon(Lucide.GripVertical, null, Modifier.size(16.dp), tint = c.text600)
+        }
+        Column(Modifier.weight(1f)) {
+            NoteTitleLine(note)
+            Text(previewText(note), style = bodyStyle(13f, c.text500), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -248,10 +295,23 @@ private fun NoteRow(note: NoteItem, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun ShiftRow(note: NoteItem, canUp: Boolean, canDown: Boolean, onUp: () -> Unit, onDown: () -> Unit) {
+private fun ShiftRow(
+    note: NoteItem,
+    drag: DragReorderState,
+    onDrop: () -> Unit,
+    canUp: Boolean,
+    canDown: Boolean,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+) {
     val c = Buh.colors
     val s = Buh.shapes
-    Row(Modifier.fillMaxWidth().padding(horizontal = s.rowPaddingH, vertical = s.rowPaddingV), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().dragItem(drag, note.id).draggedPlaceholder(drag, note.id)
+            .padding(start = 4.dp, end = s.rowPaddingH, top = s.rowPaddingV, bottom = s.rowPaddingV),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DragHandle(drag, note.id, "Drag ${note.title.ifBlank { UNTITLED }}", onDrop = onDrop)
         Column(Modifier.weight(1f)) {
             NoteTitleLine(note)
             Text(previewText(note), style = bodyStyle(13f, c.text500), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
