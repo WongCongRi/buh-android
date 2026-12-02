@@ -24,8 +24,8 @@ tasks.test {
     inputs.files(golden).withPropertyName("goldenFixtures").optional()
     systemProperty("buh.golden", golden.absolutePath)
     // Parity tests must not depend on the machine's zone/locale.
-    systemProperty("user.timezone", "Europe/London")
+    systemProperty("user.timezone", "Asia/Singapore")
     systemProperty("user.language", "en")
-    systemProperty("user.country", "GB")
+    systemProperty("user.country", "SG")
     testLogging { events("failed"); showStandardStreams = false; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

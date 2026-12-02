@@ -3,7 +3,7 @@
 `web-src/` is an unmodified copy of the files from the buh. web app (`src/`) that
 `quickAddParser.ts` depends on. CI runs them with Bun to generate golden fixtures, and
 `core/logic/src/test/.../QuickAddParityTest.kt` checks that the Kotlin port gives the same
-result for every input in `inputs.json` at every clock time in `nows` (TZ=Europe/London).
+result for every input in `inputs.json` at every clock time in `nows` (TZ=Asia/Singapore).
 
 When the web parser changes, copy the updated files into `web-src/` and push. CI then
 reports every case where Kotlin differs.
@@ -13,7 +13,7 @@ Run locally (needs Bun):
 ```
 cd parity
 bun install
-TZ=Europe/London bun test
+TZ=Asia/Singapore bun test
 cd ..
 gradle :core:logic:test
 ```

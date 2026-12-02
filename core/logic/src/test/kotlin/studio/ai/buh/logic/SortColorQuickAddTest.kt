@@ -44,7 +44,7 @@ class SortColorQuickAddTest {
         assertEquals("#FFFFFF", AccentColors.buildPalette("#1E3A8A").solidFg)
     }
 
-    private val nowZ = java.time.ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, java.time.ZoneId.of("Europe/London"))
+    private val nowZ = java.time.ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, java.time.ZoneId.of("Asia/Singapore"))
 
     @Test fun quickAddWithoutNlpMatchesWeb() {
         val t = QuickAdd.buildTask("  Buy milk ", defaultInbox = false, availableLists = lists, nlpEnabled = false, now = nowZ, nowMs = 42L)!!

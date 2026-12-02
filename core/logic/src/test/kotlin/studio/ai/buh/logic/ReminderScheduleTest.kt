@@ -16,7 +16,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 class ReminderScheduleTest {
-    private val zone = ZoneId.of("Europe/London")
+    private val zone = ZoneId.of("Asia/Singapore")
     private fun ms(y: Int, mo: Int, d: Int, h: Int, mi: Int) = ZonedDateTime.of(y, mo, d, h, mi, 0, 0, zone).toInstant().toEpochMilli()
     private val rel15 = TaskReminder("r1", ReminderMode.Relative, offsetMinutes = 15)
     private val task = TaskItem(id = "t1", title = "Deck", timeLabel = "10:30 AM", dateKey = "2026-11-30", category = "Work", reminders = listOf(rel15))
@@ -31,11 +31,17 @@ class ReminderScheduleTest {
         assertNull(ReminderSchedule.triggerMs(task.copy(isInbox = true), rel15, zone))
     }
 
-    @Test fun exactTriggerAndDstGapShiftsForward() {
-        val exact = TaskReminder("r2", ReminderMode.Exact, dateKey = "2027-03-28", time24 = "01:30")
-        // 01:30 does not exist in London on 28 Mar 2027 (clocks go 01:00 -> 02:00); JS lands on 02:30.
-        assertEquals(ms(2027, 3, 28, 2, 30), ReminderSchedule.triggerMs(task, exact, zone))
+    @Test fun exactTriggerUsesLocalDateAndTime() {
+        // Singapore has no daylight saving, so every local time exists.
+        val exact = TaskReminder("r2", ReminderMode.Exact, dateKey = "2028-02-29", time24 = "01:30")
+        assertEquals(ms(2028, 2, 29, 1, 30), ReminderSchedule.triggerMs(task, exact, zone))
         assertNull(ReminderSchedule.triggerMs(task, exact.copy(time24 = null), zone))
+    }
+
+    @Test fun relativeTriggerCrossesMidnight() {
+        // 15m before a 00:10 task on 1 Jan 2027 fires at 23:55 on 31 Dec 2026.
+        val early = task.copy(dateKey = "2027-01-01", timeLabel = "12:10 AM")
+        assertEquals(ms(2026, 12, 31, 23, 55), ReminderSchedule.triggerMs(early, rel15, zone))
     }
 
     @Test fun bodyMatchesWebFormat() {

@@ -37,7 +37,7 @@ class QuickAddParityTest {
         assumeTrue("Golden fixtures not generated (run parity/ with Bun); skipping parity check.", present)
 
         val root = Json.parseToJsonElement(file.readText()).jsonObject
-        val zone = ZoneId.of(root["tz"]?.jsonPrimitive?.contentOrNull ?: "Europe/London")
+        val zone = ZoneId.of(root["tz"]?.jsonPrimitive?.contentOrNull ?: "Asia/Singapore")
         val failures = mutableListOf<String>()
         var total = 0
 

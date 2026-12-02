@@ -13,11 +13,11 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * Hand-checked cases (Monday 30 Nov 2026, 10:15 London). The exhaustive comparison against
+ * Hand-checked cases (Monday 30 Nov 2026, 10:15 Singapore time). The exhaustive comparison against
  * the TypeScript lives in QuickAddParityTest.
  */
 class QuickAddParserTest {
-    private val now = ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, ZoneId.of("Europe/London"))
+    private val now = ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, ZoneId.of("Asia/Singapore"))
     private fun parse(s: String) = QuickAddParser.parse(s, nlpEnabled = true, defaultInbox = false, now = now, newReminderId = { "r" })
 
     @Test fun dateTimeListAndRelativeReminder() {

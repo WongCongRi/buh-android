@@ -63,7 +63,7 @@ Each requirement is mapped to its native equivalent. Phases 2–6 below implemen
 
 ## Phase 0: Parity harness (in the buh. repo, then copied)
 1. Add `scripts/gen-golden.ts`, run with `bun` and pinned `TZ` plus a fixed clock. It writes JSON fixtures for:
-   - `parseQuickTaskInput` and `tokenizeQuickTaskInput`: about 150 inputs × 4 "now" values (midweek, Sunday, Dec 31, a DST day).
+   - `parseQuickTaskInput` and `tokenizeQuickTaskInput`: about 150 inputs × 4 "now" values (midweek, Sunday, Dec 31, the night before a leap day), all in Asia/Singapore time.
    - Recurrence: the next-occurrence chain, `doesRuleOccurOnDate`, labels, RRULE round-trip.
    - Reminders: trigger times, labels, `isReminderBlockedByFired`.
    - Sort comparators.

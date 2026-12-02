@@ -1,5 +1,5 @@
 // Generates golden fixtures by running the web app's real quickAddParser.ts.
-// Run with TZ pinned (CI uses TZ=Europe/London): `bun install && bun test`.
+// Run with TZ pinned (CI uses TZ=Asia/Singapore): `bun install && bun test`.
 // Output: ../core/logic/build/golden/quickadd.json, read by QuickAddParityTest.kt.
 import { setSystemTime, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'fs';

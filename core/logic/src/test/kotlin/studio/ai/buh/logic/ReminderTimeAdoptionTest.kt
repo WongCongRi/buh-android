@@ -7,9 +7,9 @@ import studio.ai.buh.model.ReminderMode
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/** QuickAdd.adoptReminderTime — Monday 30 Nov 2026, 10:15 London. */
+/** QuickAdd.adoptReminderTime — Monday 30 Nov 2026, 10:15 Singapore time. */
 class ReminderTimeAdoptionTest {
-    private val now = ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, ZoneId.of("Europe/London"))
+    private val now = ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, ZoneId.of("Asia/Singapore"))
     private val lists = listOf("Work", "Projects", "Personal")
     private fun build(text: String, explicitList: String? = null) =
         QuickAdd.buildTask(text, defaultInbox = false, availableLists = lists, explicitList = explicitList, now = now)!!

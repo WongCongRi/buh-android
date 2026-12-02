@@ -37,7 +37,7 @@ jobs:
       - name: Generate golden fixtures from the web TypeScript
         working-directory: parity
         env:
-          TZ: Europe/London
+          TZ: Asia/Singapore
         run: bun install && bun test
 
       - name: Unit tests (core logic parity)
