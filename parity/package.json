@@ -1,0 +1,8 @@
+{
+  "name": "buh-parity",
+  "private": true,
+  "description": "Runs the buh. web app's TypeScript utilities to generate golden fixtures for the Kotlin port.",
+  "dependencies": {
+    "react": "18.3.1"
+  }
+}

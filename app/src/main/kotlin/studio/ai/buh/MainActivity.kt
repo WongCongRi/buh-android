@@ -51,6 +51,12 @@ class MainActivity : ComponentActivity() {
         vm.refreshToday()
     }
 
+    /** Flush-on-hide (requirement 4.4): write pending changes as soon as the app leaves the screen. */
+    override fun onStop() {
+        vm.flushNow()
+        super.onStop()
+    }
+
     private fun handleIntent(intent: Intent?) {
         vm.handleShortcut(intent?.getStringExtra(EXTRA_SHORTCUT))
     }

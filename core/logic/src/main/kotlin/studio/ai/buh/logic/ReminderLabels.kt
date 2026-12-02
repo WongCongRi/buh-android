@@ -38,7 +38,24 @@ object ReminderLabels {
         }
     }
 
+    /** formatReminderLabel: exact reminders default to today / 09:00 when date or time is missing. */
     fun label(rem: TaskReminder, format: TimeFormat, today: LocalDate = DateKeys.today()): String =
-        if (rem.mode == ReminderMode.Exact) formatExact(rem.dateKey ?: "", rem.time24 ?: "", format, today)
-        else formatOffsetMinutes(rem.offsetMinutes ?: 0)
+        if (rem.mode == ReminderMode.Exact) {
+            formatExact(
+                rem.dateKey?.takeIf { it.isNotEmpty() } ?: DateKeys.toKey(today),
+                rem.time24?.takeIf { it.isNotEmpty() } ?: "09:00",
+                format,
+                today,
+            )
+        } else {
+            formatOffsetMinutes(rem.offsetMinutes ?: 0)
+        }
+
+    /** reminderKey() — identity used to de-duplicate reminders. */
+    fun key(rem: TaskReminder): String =
+        if (rem.mode == ReminderMode.Relative) "rel:${rem.offsetMinutes ?: 0}"
+        else "exact:${rem.dateKey ?: ""}:${rem.time24 ?: ""}"
+
+    /** dedupeReminders(): first occurrence of each key wins. */
+    fun dedupe(reminders: List<TaskReminder>): List<TaskReminder> = reminders.distinctBy { key(it) }
 }

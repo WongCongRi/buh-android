@@ -109,6 +109,13 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
     val c = Buh.colors
     val appearance: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionLabel("Tasks & Capture")
+            Column(Modifier.fillMaxWidth().buhCard()) {
+                SettingRow("Natural language parse", "Highlight and extract times and lists while typing") {
+                    Toggle(state.settings.nlpQuickParse) { vm.setNlpQuickParse(it) }
+                }
+            }
+            Spacer(Modifier.size(8.dp))
             SectionLabel("Appearance & Display")
             Column(Modifier.fillMaxWidth().buhCard()) {
                 SettingRow("Theme mode", if (state.isDark) "Dark evening comfort" else "Light daylight clarity") {
@@ -150,7 +157,7 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
             SectionLabel("Coming next")
             NotPortedYet(
                 "Not ported yet",
-                "Task lists & note folders, natural language parse, completed-task history, notifications, buh. Cloud sync, Google Calendar & Tasks, and TickTick export.",
+                "Task lists & note folders, completed-task history, notifications, buh. Cloud sync, Google Calendar & Tasks, and TickTick export.",
             )
         }
     }

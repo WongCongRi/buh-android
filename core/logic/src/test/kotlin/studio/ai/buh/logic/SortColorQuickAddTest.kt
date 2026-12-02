@@ -44,8 +44,10 @@ class SortColorQuickAddTest {
         assertEquals("#FFFFFF", AccentColors.buildPalette("#1E3A8A").solidFg)
     }
 
+    private val nowZ = java.time.ZonedDateTime.of(2026, 11, 30, 10, 15, 0, 0, java.time.ZoneId.of("Europe/London"))
+
     @Test fun quickAddWithoutNlpMatchesWeb() {
-        val t = QuickAdd.buildTask("  Buy milk ", defaultInbox = false, availableLists = lists, today = today, now = 42L)!!
+        val t = QuickAdd.buildTask("  Buy milk ", defaultInbox = false, availableLists = lists, nlpEnabled = false, now = nowZ, nowMs = 42L)!!
         assertEquals("t-42", t.id)
         assertEquals("Buy milk", t.title)
         assertEquals("Work", t.category)
@@ -53,15 +55,15 @@ class SortColorQuickAddTest {
         assertEquals("No time set", t.timeLabel)
         assertFalse(t.isInbox)
 
-        val inbox = QuickAdd.buildTask("Idea", defaultInbox = false, availableLists = lists, explicitList = "Inbox", today = today)!!
+        val inbox = QuickAdd.buildTask("Idea", defaultInbox = false, availableLists = lists, explicitList = "Inbox", now = nowZ)!!
         assertTrue(inbox.isInbox)
         assertEquals("", inbox.dateKey)
 
-        val repeating = QuickAdd.buildTask("Water plants", false, lists, explicitList = "Inbox", explicitRepeat = Recurrence.Preset.Daily, today = today)!!
+        val repeating = QuickAdd.buildTask("Water plants", false, lists, explicitList = "Inbox", explicitRepeat = Recurrence.Preset.Daily, now = nowZ)!!
         assertFalse(repeating.isInbox)
         assertEquals("2026-11-30", repeating.dateKey)
 
-        assertEquals("Inbox", QuickAdd.buildTask("x", defaultInbox = true, availableLists = lists, today = today)!!.category)
-        assertNull(QuickAdd.buildTask("   ", false, lists, today = today))
+        assertEquals("Inbox", QuickAdd.buildTask("x", defaultInbox = true, availableLists = lists, now = nowZ)!!.category)
+        assertNull(QuickAdd.buildTask("   ", false, lists, now = nowZ))
     }
 }

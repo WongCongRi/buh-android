@@ -30,6 +30,16 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.1.38"
+
+      - name: Generate golden fixtures from the web TypeScript
+        working-directory: parity
+        env:
+          TZ: Europe/London
+        run: bun install && bun test
+
       - name: Unit tests (core logic parity)
         shell: bash
         run: gradle --no-daemon :core:logic:test 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"

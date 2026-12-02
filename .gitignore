@@ -6,6 +6,8 @@ local.properties
 .DS_Store
 captures/
 .kotlin/
+node_modules/
+parity/bun.lockb
 
 # Signing material must never be committed
 *.keystore

@@ -19,6 +19,10 @@ dependencies {
 }
 
 tasks.test {
+    // Golden fixtures produced by parity/golden.test.ts (Bun, running the web TypeScript).
+    val golden = layout.buildDirectory.file("golden/quickadd.json").get().asFile
+    inputs.files(golden).withPropertyName("goldenFixtures").optional()
+    systemProperty("buh.golden", golden.absolutePath)
     // Parity tests must not depend on the machine's zone/locale.
     systemProperty("user.timezone", "Europe/London")
     systemProperty("user.language", "en")

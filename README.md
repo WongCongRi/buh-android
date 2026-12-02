@@ -56,17 +56,17 @@ With the secrets set, CI also produces a signed `.aab` (for Play) and a signed `
 - Theme tokens: Minimal, Samsung and Professional styles; accent maths; light and dark; Plus Jakarta Sans, DM Sans and JetBrains Mono.
 - Adaptive icon: white "b." on a transparent background, with a monochrome layer.
 
+**Milestone 2 (added):**
+- On-device saving: the whole app state is a JSON snapshot in private storage, the native counterpart of the web's `localStorage` snapshot. It is written 450ms after changes and immediately when the app goes to the background.
+- Notes editor: folders, Shift reorder (arrows), headings, checklists, lists, paragraphs, pin, delete.
+- Natural-language quick add (`quickAddParser.ts` port) with live token highlighting, list/repeat pickers, reminder/repeat preview, and the Settings switch.
+- Parity tests: CI runs the web's TypeScript parser with Bun (`parity/`) and fails if the Kotlin port differs on any field or highlight token.
+
 **Not ported yet:**
-- Data:
-  - Persistence (Room): data is in-memory, so it resets when the app is killed.
-  - Firestore sync.
-  - Google Tasks and Calendar.
+- Firestore sync; Google Tasks and Calendar.
 - Reminders: AlarmManager and FCM.
-- Screens:
-  - Notes editor (the notes list is read-only).
-  - Lookup.
-  - Most of Settings (only Appearance works).
-- Natural-language quick-add parser, live-markdown notes, and golden-fixture parity tests against the TS code.
+- Lookup; most of Settings (lists/folders, history, notifications, sync, export).
+- Live Markdown rendering in notes (the toggle is stored only); drag-to-reorder notes.
 
 ## Building locally (optional)
 

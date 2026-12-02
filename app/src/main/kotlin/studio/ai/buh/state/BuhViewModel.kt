@@ -1,13 +1,22 @@
 package studio.ai.buh.state
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import studio.ai.buh.BuildConfig
 import studio.ai.buh.logic.AccentColors
 import studio.ai.buh.logic.DateKeys
@@ -72,33 +81,53 @@ val UiState.activeNote: NoteItem?
     get() = notes.firstOrNull { it.id == selectedNoteId } ?: notes.firstOrNull()
 
 /**
- * Milestone 1: in-memory state. Room persistence + Firestore sync replace the
- * storage layer in milestone 2 without changing this API.
+ * App state. Persisted on-device as a JSON snapshot (see [AppStore]); Firestore sync is a
+ * later milestone and will sit behind this same API.
  */
-class BuhViewModel : ViewModel() {
+@OptIn(FlowPreview::class)
+class BuhViewModel(app: Application) : AndroidViewModel(app) {
     private val initialToday = DateKeys.today()
+    private val store = AppStore(File(app.filesDir, "buh_state_v2.json"))
 
-    private val _state = MutableStateFlow(
-        UiState(
-            tasks = if (BuildConfig.DEBUG) DemoSeed.tasks(initialToday) else emptyList(),
-            events = if (BuildConfig.DEBUG) DemoSeed.events(initialToday) else emptyList(),
-            notes = if (BuildConfig.DEBUG) DemoSeed.notes() else emptyList(),
-            taskLists = InitialData.LISTS,
-            noteFolders = InitialData.NOTE_FOLDERS,
-            settings = InitialData.SETTINGS,
-            decisions = InitialData.DECISIONS,
-            isDark = false,
-            activeScreen = ScreenId.Home,
-            selectedTaskId = null,
-            selectedDateKey = DateKeys.toKey(initialToday),
-            todayKey = DateKeys.toKey(initialToday),
-        ),
-    )
+    private val _state = MutableStateFlow(initialState(store.load()))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var exitArmedUntil = 0L
 
+    /** Saved snapshot if present; otherwise a fresh install (debug builds add the screenshot demo data). */
+    private fun initialState(saved: PersistedState?): UiState {
+        val todayKey = DateKeys.toKey(initialToday)
+        val seed = saved == null && BuildConfig.DEBUG
+        return UiState(
+            tasks = saved?.tasks ?: if (seed) DemoSeed.tasks(initialToday) else emptyList(),
+            events = saved?.events ?: if (seed) DemoSeed.events(initialToday) else emptyList(),
+            notes = saved?.notes ?: if (seed) DemoSeed.notes() else emptyList(),
+            taskLists = saved?.taskLists ?: InitialData.LISTS,
+            noteFolders = saved?.noteFolders ?: InitialData.NOTE_FOLDERS,
+            settings = saved?.settings ?: InitialData.SETTINGS,
+            decisions = saved?.decisions ?: InitialData.DECISIONS,
+            isDark = saved?.isDark ?: false,
+            activeScreen = saved?.activeScreen ?: ScreenId.Home,
+            selectedTaskId = null,
+            selectedDateKey = todayKey,
+            todayKey = todayKey,
+            collapsedFolders = saved?.collapsedFolders?.toSet() ?: emptySet(),
+        )
+    }
+
+    /** Write the snapshot now (called when the app goes to the background). */
+    fun flushNow() = store.save(_state.value.toPersisted())
+
     init {
+        // Debounced save (450ms, like the web's debounced cloud writes) whenever persisted fields change.
+        viewModelScope.launch {
+            _state.map { it.toPersisted() }
+                .distinctUntilChanged()
+                .drop(1)
+                .debounce(450)
+                .collect { snapshot -> withContext(Dispatchers.IO) { store.save(snapshot) } }
+        }
+
         // useTodayDateKey: refresh at local midnight + 1s.
         viewModelScope.launch {
             while (true) {
@@ -211,6 +240,7 @@ class BuhViewModel : ViewModel() {
             availableLists = s.taskLists,
             explicitList = explicitList,
             explicitRepeat = explicitRepeat,
+            nlpEnabled = s.settings.nlpQuickParse,
         ) ?: return false
         _state.update { it.copy(tasks = it.tasks + task, quickAddOpen = false) }
         return true
@@ -269,6 +299,8 @@ class BuhViewModel : ViewModel() {
     fun setAccent(hex: String) = _state.update { it.copy(decisions = it.decisions.copy(accentColor = AccentColors.normalizeHex(hex))) }
 
     fun setHingeAwareSplit(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(hingeAwareSplit = on)) }
+
+    fun setNlpQuickParse(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(nlpQuickParse = on)) }
 
     // ---- Launcher shortcuts (?shortcut=new-task|new-note|new-event) ----------------------
 
