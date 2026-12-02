@@ -115,6 +115,7 @@ object GoogleSync {
             val f = File(appContext.filesDir, META_FILE)
             if (f.exists()) json.decodeFromString(GoogleSyncMeta.serializer(), f.readText()) else null
         }.getOrNull() ?: GoogleSyncMeta()
+        if (GoogleAuth.accountEmail == null) GoogleAuth.accountEmail = meta.email
         publish()
     }
 
@@ -149,6 +150,7 @@ object GoogleSync {
 
     suspend fun markConnected(email: String?) = mutex.withLock {
         meta = meta.copy(connected = true, needsReconnect = false, email = email ?: meta.email)
+        if (meta.email != null) GoogleAuth.accountEmail = meta.email
         saveMeta()
         publish { it.copy(connecting = false, error = null) }
     }

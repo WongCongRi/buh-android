@@ -253,7 +253,7 @@ private fun SyncSection(state: UiState, vm: BuhViewModel) {
                             )
                         }
                         Text(
-                            "Sign in with Google for silent background sync across devices.",
+                            "One Google sign-in syncs buh. Cloud and your Google Calendar & Tasks in the background.",
                             style = bodyStyle(12.5f, c.text400, leading = Leading.SNUG),
                         )
                     }
@@ -276,10 +276,19 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("Google Calendar & Tasks")
         Column(Modifier.fillMaxWidth().buhCard()) {
-            if (!g.connected) {
+            if (!g.connected && state.cloud.configured && !state.cloud.signedIn) {
+                // Combined sign-in: the Sync & Backup button above connects Calendar + Tasks too.
+                Text(
+                    if (state.cloud.signingIn || g.connecting) "Connecting…"
+                    else "Sign in with Google above. The same sign-in keeps Google Calendar and Google Tasks in sync in the background.",
+                    style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            } else if (!g.connected) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Connect once and buh. keeps Google Calendar and Google Tasks in sync in the background, even when the app is closed.",
+                        if (state.cloud.signedIn) "Allow access for ${state.cloud.email ?: "your Google account"} to keep Google Calendar and Google Tasks in sync in the background."
+                        else "Connect once and buh. keeps Google Calendar and Google Tasks in sync in the background, even when the app is closed.",
                         style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
                     )
                     Row(
@@ -290,7 +299,11 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            if (g.connecting) "Connecting…" else "Connect Google Calendar & Tasks",
+                            when {
+                                g.connecting -> "Connecting…"
+                                state.cloud.signedIn -> "Allow Calendar & Tasks access"
+                                else -> "Connect Google Calendar & Tasks"
+                            },
                             style = bodyStyle(14f, c.text900, FontWeight.Medium, Leading.TIGHT),
                         )
                     }
@@ -342,12 +355,12 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                 Hairline()
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Disconnecting removes Google items from this device only.",
+                        "Stops Calendar & Tasks sync only; Google items are removed from this device, not from Google. Signing out above stops both.",
                         style = bodyStyle(12f, c.text400, leading = Leading.SNUG),
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Chip("Disconnect", ChipTone.Subtle, { vm.disconnectGoogle() }, size = 13f, padding = chipPad)
+                    Chip("Turn off", ChipTone.Subtle, { vm.disconnectGoogle() }, size = 13f, padding = chipPad)
                 }
             }
             g.error?.let {

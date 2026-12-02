@@ -47,7 +47,14 @@ object GoogleAuth {
         data class Failed(val error: Exception) : Outcome
     }
 
-    private fun request() = AuthorizationRequest.builder().setRequestedScopes(scopes).build()
+    /** The account signed in to buh. Cloud, so one Google sign-in covers both (no second account picker). */
+    @Volatile var accountEmail: String? = null
+
+    private fun request(): AuthorizationRequest {
+        val builder = AuthorizationRequest.builder().setRequestedScopes(scopes)
+        accountEmail?.takeIf { it.contains('@') }?.let { builder.setAccount(android.accounts.Account(it, "com.google")) }
+        return builder.build()
+    }
 
     private fun remember(result: AuthorizationResult): Outcome {
         val token = result.accessToken ?: return Outcome.Failed(IOException("No access token"))

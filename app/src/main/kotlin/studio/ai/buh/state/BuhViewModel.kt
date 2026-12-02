@@ -160,11 +160,22 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- buh. Cloud ---------------------------------------------------------------------------
 
+    /**
+     * One Google sign-in for everything: buh. Cloud first, then Calendar + Tasks access for the
+     * same account (a single consent screen the first time, silent after that).
+     */
     fun signInWithGoogle(activity: android.content.Context) {
-        viewModelScope.launch { cloud.signIn(activity) }
+        viewModelScope.launch {
+            val email = cloud.signIn(activity) ?: return@launch
+            if (!GoogleSync.isConnected) connectGoogle(email)
+        }
     }
 
-    fun signOut() = cloud.signOut()
+    /** Signing out of Google signs out of buh. Cloud and stops Calendar + Tasks sync together. */
+    fun signOut() {
+        cloud.signOut()
+        if (GoogleSync.isConnected) disconnectGoogle()
+    }
 
     fun setCloudSyncEnabled(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(buhCloudSync = on)) }
 
@@ -227,8 +238,9 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Settings → Connect (explicit opt-in) and the banner's Reconnect. */
-    fun connectGoogle() {
+    fun connectGoogle(accountEmail: String? = null) {
         viewModelScope.launch {
+            GoogleAuth.accountEmail = accountEmail ?: _state.value.cloud.email ?: GoogleSync.status.value.email
             GoogleSync.setConnecting(true)
             when (val outcome = GoogleAuth.authorize(getApplication())) {
                 is GoogleAuth.Outcome.Granted -> onGoogleGranted(outcome.email)

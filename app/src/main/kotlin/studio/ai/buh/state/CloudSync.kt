@@ -170,16 +170,18 @@ class CloudSync(
     // ---- sign-in -------------------------------------------------------------------------------
 
     /** Google sign-in via Credential Manager → Firebase Auth (same Google provider as the web app). */
-    suspend fun signIn(activity: Context) {
-        if (!configured) return
+    /** Returns the signed-in Google account's email, or null if sign-in didn't complete. */
+    suspend fun signIn(activity: Context): String? {
+        if (!configured) return null
         status { it.copy(signingIn = true, error = null) }
         try {
             val option = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
             val credential = CredentialManager.create(activity).getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                val google = GoogleIdTokenCredential.createFrom(credential.data)
+                val result = auth.signInWithCredential(GoogleAuthProvider.getCredential(google.idToken, null)).await()
+                return result.user?.email ?: google.id
             } else {
                 status { it.copy(error = "Google sign-in returned an unexpected credential. Please try again.") }
             }
@@ -190,6 +192,7 @@ class CloudSync(
         } finally {
             status { it.copy(signingIn = false) }
         }
+        return null
     }
 
     fun signOut() {
