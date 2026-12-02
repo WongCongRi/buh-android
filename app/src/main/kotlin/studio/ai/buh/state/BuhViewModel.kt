@@ -84,6 +84,9 @@ data class UiState(
     val notificationPermissionRequest: Int = 0,
     /** Incremented when permission / alarm state may have changed, so Settings re-reads it. */
     val systemStatusVersion: Int = 0,
+    /** Recently used accent colours (synced in preferences/workspace; Settings shows the last 5). */
+    val recentColors: List<String> = InitialData.RECENT_COLORS,
+    val cloud: CloudStatus = CloudStatus(),
 )
 
 /** NotesScreen: `notes.find(selected) || notes[0]` */
@@ -122,11 +125,27 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             selectedDateKey = todayKey,
             todayKey = todayKey,
             collapsedFolders = saved?.collapsedFolders?.toSet() ?: emptySet(),
+            recentColors = saved?.recentColors ?: InitialData.RECENT_COLORS,
         )
     }
 
-    /** Write the snapshot now (called when the app goes to the background). */
-    fun flushNow() = store.save(_state.value.toPersisted())
+    private val cloud = CloudSync(app, viewModelScope, _state)
+
+    /** Write the snapshot now and send pending cloud writes (called when the app goes to the background). */
+    fun flushNow() {
+        store.save(_state.value.toPersisted())
+        cloud.flush()
+    }
+
+    // ---- buh. Cloud ---------------------------------------------------------------------------
+
+    fun signInWithGoogle(activity: android.content.Context) {
+        viewModelScope.launch { cloud.signIn(activity) }
+    }
+
+    fun signOut() = cloud.signOut()
+
+    fun setCloudSyncEnabled(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(buhCloudSync = on)) }
 
     init {
         // Re-arm reminder alarms 150ms after task/settings changes (web: SYNC_LOCAL_REMINDERS debounce).
@@ -139,6 +158,11 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         // Alarm fired / Snooze / Done while the app is running.
         viewModelScope.launch {
             ReminderBus.events.collect { onReminderEvent(it) }
+        }
+        // buh. Cloud: sign-in state, live listeners, and pushing local edits (100ms coalescing).
+        cloud.start()
+        viewModelScope.launch {
+            _state.debounce(100).collect { cloud.onStateChanged(it) }
         }
         // Debounced save (450ms, like the web's debounced cloud writes) whenever persisted fields change.
         viewModelScope.launch {
@@ -385,7 +409,13 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTimeFormat(format: TimeFormat) = _state.update { it.copy(settings = it.settings.copy(timeFormat = format)) }
 
-    fun setAccent(hex: String) = _state.update { it.copy(decisions = it.decisions.copy(accentColor = AccentColors.normalizeHex(hex))) }
+    fun setAccent(hex: String) = _state.update {
+        val color = AccentColors.normalizeHex(hex)
+        it.copy(
+            decisions = it.decisions.copy(accentColor = color),
+            recentColors = (listOf(color) + it.recentColors).distinct().take(12),
+        )
+    }
 
     fun setHingeAwareSplit(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(hingeAwareSplit = on)) }
 

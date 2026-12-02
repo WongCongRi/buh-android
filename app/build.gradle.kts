@@ -7,9 +7,14 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Release signing comes only from environment variables (CI secrets or a local shell).
+// Firebase config (google-services.json) is never committed: CI writes it from the
+// GOOGLE_SERVICES_JSON secret. Without it the app builds normally and cloud sync stays off.
+val firebaseConfigured = file("google-services.json").exists()
+if (firebaseConfigured) apply(plugin = "com.google.gms.google-services")
+
+// Signing comes only from environment variables (CI secrets or a local shell).
 // The PWABuilder keystore / passwords are never committed to this repository.
-val releaseKeystore: String? = System.getenv("BUH_KEYSTORE_FILE")
+val releaseKeystore: String? = System.getenv("BUH_KEYSTORE_FILE")?.takeIf { file(it).exists() }
 
 android {
     namespace = "studio.ai.buh"
@@ -23,6 +28,11 @@ android {
         // Must stay above the last PWABuilder upload (v0.0.4).
         versionCode = 100
         versionName = "1.0.0-alpha01"
+
+        buildConfigField("boolean", "FIREBASE_CONFIGURED", firebaseConfigured.toString())
+        // Public identifiers from the web app's firebase-applet-config.json (not secrets).
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"862814696745-5bte3ouvhc5m17fdflvip5knkgih6up4.apps.googleusercontent.com\"")
+        buildConfigField("String", "FIRESTORE_DATABASE_ID", "\"ai-studio-buh-a72757e2-732d-4d2b-9b59-7d141045dcc1\"")
     }
 
     signingConfigs {
@@ -41,6 +51,11 @@ android {
             // Installs alongside the Play/TWA build instead of clashing with its signature.
             applicationIdSuffix = ".dev"
             resValue("string", "app_name", "buh. dev")
+            // Same key as release when available, so the .dev app has a fixed SHA-1 for Google sign-in
+            // (otherwise every CI run would generate a new random debug key).
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             isMinifyEnabled = false
@@ -83,4 +98,13 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
+
+    // Cloud sync: Firebase Auth + Firestore (same project/database as the web app), Google sign-in.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
+    implementation(libs.kotlinx.coroutines.play.services)
 }

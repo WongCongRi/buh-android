@@ -29,6 +29,7 @@ data class PersistedState(
     val isDark: Boolean = false,
     val activeScreen: ScreenId = ScreenId.Home,
     val collapsedFolders: List<String> = emptyList(),
+    val recentColors: List<String> = InitialData.RECENT_COLORS,
 )
 
 fun UiState.toPersisted() = PersistedState(
@@ -42,6 +43,7 @@ fun UiState.toPersisted() = PersistedState(
     isDark = isDark,
     activeScreen = activeScreen,
     collapsedFolders = collapsedFolders.toList(),
+    recentColors = recentColors,
 )
 
 /** Atomic JSON file store in the app's private files directory. */

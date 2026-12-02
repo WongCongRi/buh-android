@@ -168,11 +168,16 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
             SectionLabel("Coming next")
             NotPortedYet(
                 "Not ported yet",
-                "Task lists & note folders, completed-task history, notification debug logs, buh. Cloud sync, Google Calendar & Tasks, and TickTick export.",
+                "Task lists & note folders, completed-task history, notification debug logs, Google Calendar & Tasks, and TickTick export.",
             )
         }
     }
-    val notifications: @Composable () -> Unit = { NotificationsSection(state, vm) }
+    val notifications: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            NotificationsSection(state, vm)
+            SyncSection(state, vm)
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(start = if (inner) 16.dp else 14.dp, end = if (inner) 16.dp else 14.dp, top = 10.dp)) {
         Text("Settings", style = headingStyle(Buh.shapes.headingSize, c.text900), modifier = Modifier.padding(bottom = 10.dp))
@@ -193,6 +198,66 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                 appearance()
                 notifications()
                 pending()
+            }
+        }
+    }
+}
+
+/** SettingsScreen.tsx → Sync & Backup (buh. Cloud part; Google Calendar/Tasks come later). */
+@Composable
+private fun SyncSection(state: UiState, vm: BuhViewModel) {
+    val c = Buh.colors
+    val context = LocalContext.current
+    val cloud = state.cloud
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("Sync & Backup")
+        Column(Modifier.fillMaxWidth().buhCard()) {
+            SettingRow("buh. Cloud Sync", "Sign in with Google below to sync tasks, notes, blocks & settings automatically") {
+                Toggle(state.settings.buhCloudSync != false) { vm.setCloudSyncEnabled(it) }
+            }
+            Hairline()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    !cloud.configured -> Text(
+                        "Cloud sync isn't set up in this build yet.",
+                        style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
+                    )
+                    cloud.signedIn -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(cloud.email ?: "Google Account", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG), maxLines = 1)
+                            val line = when {
+                                !cloud.emailVerified -> "Email not verified · sync is paused"
+                                state.settings.buhCloudSync == false -> "Sync is off"
+                                cloud.syncing -> "Syncing…"
+                                cloud.lastSyncedAt != null ->
+                                    "Synced ${cloud.lastSyncedAt} · ${cloud.tasks} tasks · ${cloud.notes} notes · ${cloud.events} blocks"
+                                else -> "Connecting…"
+                            }
+                            Text(line, style = bodyStyle(12.5f, c.text500, leading = Leading.TIGHT, tabular = true))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Chip("Sign out", ChipTone.Subtle, { vm.signOut() }, size = 13f, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+                    }
+                    else -> {
+                        Row(
+                            Modifier.fillMaxWidth().clip(Buh.shapes.button).background(c.card).border(1.dp, c.cardBorder, Buh.shapes.button)
+                                .plainClickable(enabled = !cloud.signingIn) { vm.signInWithGoogle(context) }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (cloud.signingIn) "Signing in…" else "Sign in with Google",
+                                style = bodyStyle(14f, c.text900, FontWeight.Medium, Leading.TIGHT),
+                            )
+                        }
+                        Text(
+                            "Sign in with Google for silent background sync across devices.",
+                            style = bodyStyle(12.5f, c.text400, leading = Leading.SNUG),
+                        )
+                    }
+                }
+                cloud.error?.let { Text(it, style = bodyStyle(12.5f, c.danger, leading = Leading.SNUG)) }
             }
         }
     }

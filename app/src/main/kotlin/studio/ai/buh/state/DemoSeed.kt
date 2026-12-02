@@ -19,6 +19,11 @@ import java.time.LocalDate
  * (INITIAL_TASKS / INITIAL_EVENTS / INITIAL_NOTES are empty arrays).
  */
 object DemoSeed {
+    /** web initialData.ts DEMO_SEED_IDS — demo items are dropped before cloud sync starts. */
+    val TASK_IDS = setOf("t-1", "t-2", "t-3", "t-4", "t-5", "t-6", "t-7", "t-8")
+    val EVENT_IDS = setOf("ev-1", "ev-2", "ev-3", "ev-4", "ev-5", "ev-6")
+    val NOTE_IDS = setOf("n-1", "n-2", "n-3")
+
     fun tasks(today: LocalDate = DateKeys.today()): List<TaskItem> {
         val d0 = DateKeys.toKey(today)
         val d1 = DateKeys.toKey(today.plusDays(1))

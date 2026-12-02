@@ -18,8 +18,22 @@ jobs:
       BUH_KEYSTORE_PASSWORD: ${{ secrets.BUH_KEYSTORE_PASSWORD }}
       BUH_KEY_ALIAS: ${{ secrets.BUH_KEY_ALIAS }}
       BUH_KEY_PASSWORD: ${{ secrets.BUH_KEY_PASSWORD }}
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
     steps:
       - uses: actions/checkout@v5
+
+      # Secrets are optional: without them the APK builds with cloud sync off and a throwaway debug key.
+      - name: Write google-services.json (Firebase config)
+        if: env.GOOGLE_SERVICES_JSON != ''
+        shell: bash
+        run: printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
+      - name: Decode signing keystore (used for debug and release)
+        if: env.BUH_KEYSTORE_BASE64 != ''
+        shell: bash
+        run: |
+          echo "$BUH_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          echo "BUH_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v5
         with:
@@ -48,18 +62,6 @@ jobs:
         shell: bash
         run: gradle --no-daemon :app:assembleDebug 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
 
-      # Job logs need a GitHub login to read; annotations are public. Publishing the
-      # compiler/test errors as one annotation lets failures be diagnosed via the API.
-      - name: Publish Gradle errors as an annotation
-        if: failure()
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/gradle.log"
-          [ -f "$log" ] || exit 0
-          msg=$(grep -E -A 4 "^e: |What went wrong|FAILED|AssertionError|ERROR:" "$log" | head -n 150 \
-            | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | sed ':a;N;$!ba;s/\n/%0A/g')
-          echo "::error title=Gradle failure::${msg}"
-
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -69,15 +71,10 @@ jobs:
 
       # Release build only runs when the signing secrets are configured in the repo
       # (Settings -> Secrets and variables -> Actions). Nothing secret is stored in git.
-      - name: Decode release keystore
-        if: env.BUH_KEYSTORE_BASE64 != ''
-        run: echo "$BUH_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
-
       - name: Build signed release AAB + APK
         if: env.BUH_KEYSTORE_BASE64 != ''
-        env:
-          BUH_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
-        run: gradle --no-daemon :app:bundleRelease :app:assembleRelease
+        shell: bash
+        run: gradle --no-daemon :app:bundleRelease :app:assembleRelease 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
 
       - name: Upload release artifacts
         if: env.BUH_KEYSTORE_BASE64 != ''
@@ -87,6 +84,18 @@ jobs:
           path: |
             app/build/outputs/bundle/release/*.aab
             app/build/outputs/apk/release/*.apk
+
+      # Job logs need a GitHub login to read; annotations are public. Publishing the
+      # compiler/test errors as one annotation lets failures be diagnosed via the API.
+      - name: Publish Gradle errors as an annotation
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/gradle.log"
+          [ -f "$log" ] || exit 0
+          msg=$(grep -E -A 4 "^e: |What went wrong|FAILED|AssertionError|ERROR:|Error:" "$log" | head -n 150 \
+            | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Gradle failure::${msg}"
 
       - name: Upload test reports
         if: failure()
