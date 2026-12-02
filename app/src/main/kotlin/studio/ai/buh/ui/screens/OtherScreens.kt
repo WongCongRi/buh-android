@@ -70,43 +70,6 @@ fun LookupScreen(inner: Boolean) {
     }
 }
 
-/** Notes (NotesScreen.tsx) — read-only folder list in milestone 1; the block editor is next. */
-@Composable
-fun NotesScreen(state: UiState, inner: Boolean) {
-    val c = Buh.colors
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("Notes", style = headingStyle(Buh.shapes.headingSize, c.text900))
-        for (folder in state.noteFolders) {
-            val notes = state.notes.filter { it.folder == folder }.sortedBy { it.sortOrder ?: Int.MAX_VALUE }
-            Column(Modifier.fillMaxWidth().buhCard()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Lucide.ChevronDown, null, Modifier.size(16.dp), tint = c.text400)
-                    Spacer(Modifier.width(10.dp))
-                    Text(folder, style = bodyStyle(15f, c.text900, FontWeight.SemiBold))
-                    Spacer(Modifier.width(8.dp))
-                    Text("${notes.size}", style = bodyStyle(12.5f, c.text400, tabular = true))
-                }
-                for (note in notes) {
-                    Hairline()
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            EllipsisText(note.title, bodyStyle(15f, c.text900, FontWeight.SemiBold, Leading.SNUG), Modifier.weight(1f))
-                            if (note.pinned) Text("Pinned", style = bodyStyle(11.5f, c.accentText, FontWeight.Medium))
-                        }
-                        val preview = note.blocks.firstOrNull { it.type != NoteBlockType.Heading && it.text.isNotBlank() }?.text
-                            ?: note.blocks.firstOrNull { it.text.isNotBlank() }?.text ?: ""
-                        if (preview.isNotEmpty()) EllipsisText(preview, bodyStyle(13.5f, c.text500, leading = Leading.SNUG), Modifier.padding(top = 2.dp))
-                    }
-                }
-            }
-        }
-        NotPortedYet("Editing notes isn't ported yet", "Opening, editing, pinning and Shift reorder arrive with the notes milestone.")
-    }
-}
-
 @Composable
 private fun SettingRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
     val c = Buh.colors

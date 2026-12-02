@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -153,7 +154,13 @@ private fun TitleBlock(task: TaskItem, timeFormat: TimeFormat, today: LocalDate,
             ),
             modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = if (task.completed) 0.6f else 1f },
         )
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // flex-wrap on the web: the date · time · repeat line wraps instead of overflowing.
+        FlowRow(
+            Modifier.padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             val meta = bodyStyle(13f, c.text500, tabular = true, leading = Leading.TIGHT)
             val dateLabel = if (task.dateKey.isNotEmpty() && !task.isInbox)
                 DateLabels.formatRelativeTaskDate(task.dateKey, includeMonthDayForRelative = true, today = today).label else "No date"
@@ -176,9 +183,11 @@ private fun TitleBlock(task: TaskItem, timeFormat: TimeFormat, today: LocalDate,
 @Composable
 private fun RowLabel(icon: ImageVector, label: String, width: Int) {
     val c = Buh.colors
-    Row(Modifier.width(width.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    // Minimum (not fixed) width: Android font metrics run slightly wider than the web's,
+    // so a fixed w-11/w-14 box made "Time"/"Repeat"/"Notify" overflow.
+    Row(Modifier.widthIn(min = width.dp).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Icon(icon, null, Modifier.size(14.dp), tint = c.text500)
-        Text(label, style = bodyStyle(12f, c.text500, FontWeight.Medium, Leading.TIGHT))
+        Text(label, style = bodyStyle(12f, c.text500, FontWeight.Medium, Leading.TIGHT), maxLines = 1, softWrap = false)
     }
 }
 
@@ -213,10 +222,14 @@ private fun ScheduleCard(task: TaskItem, timeFormat: TimeFormat, today: LocalDat
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Day
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RowLabel(Lucide.Calendar, "Day", 44)
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.padding(top = 5.dp)) { RowLabel(Lucide.Calendar, "Day", 44) }
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Chip("Today", if (scheduledKey == todayKey) ChipTone.Accent else ChipTone.OnSubtle, { onUpdate(task.copy(dateKey = todayKey, isInbox = false)) })
                 Chip("Tmrw", if (scheduledKey == tomorrowKey) ChipTone.Accent else ChipTone.OnSubtle, { onUpdate(task.copy(dateKey = tomorrowKey, isInbox = false)) })
                 MonoButton(
@@ -230,10 +243,14 @@ private fun ScheduleCard(task: TaskItem, timeFormat: TimeFormat, today: LocalDat
             }
         }
         // Time
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RowLabel(Lucide.Clock, "Time", 44)
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.padding(top = 5.dp)) { RowLabel(Lucide.Clock, "Time", 44) }
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 val parts = TimeFormats.parseTo24hParts(task.timeLabel)
                 MonoButton(
                     if (parts != null) TimeFormats.formatTimeDisplay(task.timeLabel, timeFormat) else "--:--",

@@ -96,4 +96,27 @@ object Lucide {
     val X = build("X", listOf("M18 6 6 18", "m6 6 12 12"))
     val Check = build("Check", listOf("M20 6 9 17l-5-5"))
     val Minus = build("Minus", listOf("M5 12h14"))
+    val ChevronUp = build("ChevronUp", listOf("m18 15-6-6-6 6"))
+    val ArrowLeft = build("ArrowLeft", listOf("m12 19-7-7 7-7", "M19 12H5"))
+    val ArrowUp = build("ArrowUp", listOf("m5 12 7-7 7 7", "M12 19V5"))
+    val ArrowDown = build("ArrowDown", listOf("M12 5v14", "m19 12-7 7-7-7"))
+    val ArrowUpDown = build("ArrowUpDown", listOf("m21 16-4 4-4-4", "M17 20V4", "m3 8 4-4 4 4", "M7 4v16"))
+    val Pin = build(
+        "Pin",
+        listOf(
+            "M12 17v5",
+            "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+        ),
+    )
+    val Folder = build(
+        "Folder",
+        listOf("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"),
+    )
+    val FolderOpen = build(
+        "FolderOpen",
+        listOf("m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"),
+    )
+    val Heading2 = build("Heading2", listOf("M4 12h8", "M4 18V6", "M12 18V6", "M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1"))
+    val ListIcon = build("List", listOf("M3 12h.01", "M3 18h.01", "M3 6h.01", "M8 12h13", "M8 18h13", "M8 6h13"))
+    val Code2 = build("Code2", listOf("m18 16 4-4-4-4", "m6 8-4 4 4 4", "m14.5 4-5 16"))
 }

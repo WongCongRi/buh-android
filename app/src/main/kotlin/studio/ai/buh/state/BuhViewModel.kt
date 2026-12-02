@@ -23,6 +23,8 @@ import studio.ai.buh.model.DesignDecisions
 import studio.ai.buh.model.FULL_DAY
 import studio.ai.buh.model.ItemSource
 import studio.ai.buh.model.NO_TIME_SET
+import studio.ai.buh.model.NoteBlock
+import studio.ai.buh.model.NoteBlockType
 import studio.ai.buh.model.NoteItem
 import studio.ai.buh.model.RecurrenceRule
 import studio.ai.buh.model.ScreenId
@@ -53,7 +55,21 @@ data class UiState(
     val toast: String? = null,
     /** Incremented by the "New Event" shortcut to open the add-block form on Overview. */
     val addBlockRequest: Int = 0,
+    // ---- Notes (NotesScreen.tsx / FoldDeviceFrame note state) ----
+    val selectedNoteId: String? = null,
+    /** Cover screen: full-screen editor open (coverEditing). */
+    val noteEditing: Boolean = false,
+    /** Screen to return to when the editor was opened from elsewhere (e.g. a pinned note on Overview). */
+    val noteReturnScreen: ScreenId? = null,
+    val collapsedFolders: Set<String> = emptySet(),
+    val noteShiftMode: Boolean = false,
+    /** A freshly created note whose title should take focus. */
+    val focusTitleNoteId: String? = null,
 )
+
+/** NotesScreen: `notes.find(selected) || notes[0]` */
+val UiState.activeNote: NoteItem?
+    get() = notes.firstOrNull { it.id == selectedNoteId } ?: notes.firstOrNull()
 
 /**
  * Milestone 1: in-memory state. Room persistence + Firestore sync replace the
@@ -104,9 +120,21 @@ class BuhViewModel : ViewModel() {
 
     // ---- Navigation -------------------------------------------------------------------
 
-    /** Tab tap: closes quick-add, clears the selected task (FoldDeviceFrame tab onClick). */
-    fun selectScreen(screen: ScreenId) = _state.update {
-        it.copy(activeScreen = screen, quickAddOpen = false, selectedTaskId = null)
+    /**
+     * Tab tap: closes quick-add, clears the selected task (FoldDeviceFrame tab onClick).
+     * Tapping Notes while on Notes, or leaving Notes, closes the editor and finalizes the note.
+     */
+    fun selectScreen(screen: ScreenId) = _state.update { s ->
+        val leavingOrRetappingNotes = s.activeScreen == ScreenId.Notes
+        val base = if (leavingOrRetappingNotes) finalizeNote(s, s.activeNote?.id) else s
+        base.copy(
+            activeScreen = screen,
+            quickAddOpen = false,
+            selectedTaskId = null,
+            noteEditing = if (leavingOrRetappingNotes) false else base.noteEditing,
+            noteReturnScreen = null,
+            noteShiftMode = false,
+        )
     }
 
     fun selectTask(id: String?) = _state.update { it.copy(selectedTaskId = id) }
@@ -131,8 +159,11 @@ class BuhViewModel : ViewModel() {
         when {
             s.searchOpen -> setSearchOpen(false)
             s.quickAddOpen -> setQuickAddOpen(false)
+            s.noteShiftMode && s.activeScreen == ScreenId.Notes -> setNoteShiftMode(false)
             s.calendarExpanded && s.activeScreen == ScreenId.Home -> setCalendarExpanded(false)
             !isInner && s.selectedTaskId != null -> selectTask(null)
+            // Note editor layer (priority 0): Cover editing, or opened from another screen.
+            s.activeScreen == ScreenId.Notes && ((!isInner && s.noteEditing) || s.noteReturnScreen != null) -> closeNoteEditor()
             else -> return false
         }
         return true
@@ -244,7 +275,7 @@ class BuhViewModel : ViewModel() {
     fun handleShortcut(id: String?) {
         when (id) {
             "new-task" -> _state.update { it.copy(quickAddOpen = true, searchOpen = false) }
-            "new-note" -> _state.update { it.copy(activeScreen = ScreenId.Notes, quickAddOpen = false, searchOpen = false, selectedTaskId = null) }
+            "new-note" -> createNote(null)
             "new-event" -> _state.update {
                 it.copy(
                     activeScreen = ScreenId.Home, quickAddOpen = false, searchOpen = false, selectedTaskId = null,
@@ -260,7 +291,133 @@ class BuhViewModel : ViewModel() {
         it.copy(activeScreen = ScreenId.Tasks, selectedTaskId = id, searchOpen = false, quickAddOpen = false)
     }
 
-    fun openNoteFromSearch() = _state.update {
-        it.copy(activeScreen = ScreenId.Notes, searchOpen = false, quickAddOpen = false)
+    fun openNoteFromSearch(id: String) {
+        openNote(id, returnTo = null)
+        _state.update { it.copy(searchOpen = false, quickAddOpen = false) }
+    }
+
+    // ---- Notes ------------------------------------------------------------------------------
+
+    /** finalizeNote: empty notes are deleted; notes with content but no title become "Untitled Note". */
+    private fun finalizeNote(s: UiState, id: String?): UiState {
+        val note = s.notes.firstOrNull { it.id == id } ?: return s
+        val hasTitle = note.title.isNotBlank()
+        val hasContent = note.blocks.any { it.text.isNotBlank() }
+        return when {
+            !hasTitle && !hasContent -> s.copy(
+                notes = s.notes.filterNot { it.id == note.id },
+                selectedNoteId = if (s.selectedNoteId == note.id) null else s.selectedNoteId,
+            )
+            !hasTitle -> s.copy(notes = s.notes.map { if (it.id == note.id) it.copy(title = "Untitled Note") else it })
+            else -> s
+        }
+    }
+
+    /** Open a note in the editor (list tap, search result, or pinned note on Overview). */
+    fun openNote(id: String, returnTo: ScreenId?) = _state.update { s ->
+        val prev = s.activeNote?.id
+        val base = if (prev != null && prev != id) finalizeNote(s, prev) else s
+        base.copy(
+            activeScreen = ScreenId.Notes,
+            selectedNoteId = id,
+            noteEditing = true,
+            noteReturnScreen = returnTo,
+            noteShiftMode = false,
+            selectedTaskId = null,
+        )
+    }
+
+    /** handleCreateNote: `n-${Date.now()}`, prepended, sortOrder below the current minimum, one empty paragraph. */
+    fun createNote(folder: String?) = _state.update { s0 ->
+        val s = finalizeNote(s0, s0.activeNote?.id)
+        val now = System.currentTimeMillis()
+        val folders = s.noteFolders.ifEmpty { listOf("Work") }
+        val target = if (folder != null && folder in folders) folder else folders.first()
+        val minOrder = s.notes.mapNotNull { it.sortOrder }.minOrNull()
+        val created = NoteItem(
+            id = "n-$now",
+            title = "",
+            folder = target,
+            updatedAt = "Created just now",
+            pinned = false,
+            sortOrder = if (minOrder != null) minOrder - 1000 else 1000,
+            blocks = listOf(NoteBlock("b-$now-1", NoteBlockType.Paragraph, "")),
+        )
+        s.copy(
+            notes = listOf(created) + s.notes,
+            activeScreen = ScreenId.Notes,
+            selectedNoteId = created.id,
+            noteEditing = true,
+            noteReturnScreen = null,
+            noteShiftMode = false,
+            collapsedFolders = s.collapsedFolders - target,
+            focusTitleNoteId = created.id,
+            quickAddOpen = false,
+            searchOpen = false,
+            selectedTaskId = null,
+        )
+    }
+
+    fun updateNote(note: NoteItem) = _state.update { s ->
+        s.copy(notes = s.notes.map { if (it.id == note.id) note else it })
+    }
+
+    /** Delete from the editor, then leave the editor (and return to the opening screen, if any). */
+    fun deleteNote(id: String) = _state.update { s ->
+        s.copy(
+            notes = s.notes.filterNot { it.id == id },
+            selectedNoteId = if (s.selectedNoteId == id) null else s.selectedNoteId,
+            noteEditing = false,
+            activeScreen = s.noteReturnScreen ?: s.activeScreen,
+            noteReturnScreen = null,
+        )
+    }
+
+    fun closeNoteEditor() = _state.update { s ->
+        finalizeNote(s, s.activeNote?.id).copy(
+            noteEditing = false,
+            activeScreen = s.noteReturnScreen ?: s.activeScreen,
+            noteReturnScreen = null,
+        )
+    }
+
+    fun toggleFolderCollapsed(folder: String) = _state.update { s ->
+        s.copy(collapsedFolders = if (folder in s.collapsedFolders) s.collapsedFolders - folder else s.collapsedFolders + folder)
+    }
+
+    fun setNoteShiftMode(on: Boolean) = _state.update { it.copy(noteShiftMode = on) }
+
+    fun consumeFocusTitle() = _state.update { it.copy(focusTitleNoteId = null) }
+
+    /**
+     * handleReorderNote: move a note to [targetIndex] within [targetFolder] (list order is the
+     * notes array order). sortOrder is renumbered in 1000 steps afterwards — same resulting
+     * order as the web app; the web keeps sparse gaps instead of renumbering.
+     */
+    fun reorderNote(noteId: String, targetFolder: String, targetIndex: Int) = _state.update { s ->
+        val folders = s.noteFolders.ifEmpty { listOf("Work") }
+        fun resolve(n: NoteItem) = if (n.folder in folders) n.folder else folders.first()
+        val dragged = s.notes.firstOrNull { it.id == noteId } ?: return@update s
+        val folder = if (targetFolder in folders) targetFolder else folders.first()
+
+        if (resolve(dragged) == folder) {
+            val inFolder = s.notes.filter { resolve(it) == folder }
+            val cur = inFolder.indexOfFirst { it.id == noteId }
+            if (cur == targetIndex.coerceIn(0, inFolder.lastIndex)) return@update s
+        }
+
+        val remaining = s.notes.filterNot { it.id == noteId }
+        val folderIdx = remaining.indices.filter { resolve(remaining[it]) == folder }
+        val clamped = targetIndex.coerceIn(0, folderIdx.size)
+        val insertPos = when {
+            folderIdx.isEmpty() -> 0
+            clamped < folderIdx.size -> folderIdx[clamped]
+            else -> folderIdx.last() + 1
+        }
+        val next = remaining.toMutableList().apply { add(insertPos, dragged.copy(folder = folder)) }
+        s.copy(
+            notes = next.mapIndexed { i, n -> n.copy(sortOrder = (i + 1) * 1000) },
+            collapsedFolders = s.collapsedFolders - folder,
+        )
     }
 }

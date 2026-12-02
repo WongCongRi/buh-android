@@ -89,7 +89,7 @@ fun Chip(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (leadingIcon != null) Icon(leadingIcon, null, Modifier.size(14.dp), tint = fg)
-        Text(label, style = bodyStyle(size, fg, weight, Leading.TIGHT, tabular), maxLines = 1)
+        Text(label, style = bodyStyle(size, fg, weight, Leading.TIGHT, tabular), maxLines = 1, softWrap = false)
     }
 }
 

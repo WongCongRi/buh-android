@@ -51,7 +51,8 @@ import studio.ai.buh.ui.icons.Lucide
 import studio.ai.buh.ui.overview.OverviewActions
 import studio.ai.buh.ui.overview.OverviewScreen
 import studio.ai.buh.ui.screens.LookupScreen
-import studio.ai.buh.ui.screens.NotesScreen
+import studio.ai.buh.ui.notes.NoteActions
+import studio.ai.buh.ui.notes.NotesScreen
 import studio.ai.buh.ui.screens.SettingsScreen
 import studio.ai.buh.ui.tasks.TaskActions
 import studio.ai.buh.ui.tasks.TasksScreen
@@ -89,7 +90,20 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
             onAddBlock = { title, dateKey, start, minutes, cal -> vm.addBlock(title, dateKey, start, minutes, cal, null) },
             onDeleteEvent = vm::deleteEvent,
             onConvertEvent = vm::convertEventToTask,
-            onOpenNote = { vm.selectScreen(ScreenId.Notes) },
+            onOpenNote = { vm.openNote(it, returnTo = ScreenId.Home) },
+        )
+    }
+    val noteActions = remember(vm) {
+        NoteActions(
+            onCreate = vm::createNote,
+            onOpen = { vm.openNote(it, returnTo = null) },
+            onUpdate = vm::updateNote,
+            onDelete = vm::deleteNote,
+            onBack = vm::closeNoteEditor,
+            onToggleFolder = vm::toggleFolderCollapsed,
+            onShiftMode = vm::setNoteShiftMode,
+            onReorder = vm::reorderNote,
+            onFocusTitleConsumed = vm::consumeFocusTitle,
         )
     }
 
@@ -124,7 +138,8 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
     val showFab = quick == QuickCaptureMode.Fab || quick == QuickCaptureMode.Both
     val showBar = quick == QuickCaptureMode.Bar || quick == QuickCaptureMode.Both
     val coverSheetOpen = state.selectedTaskId != null && (state.activeScreen == ScreenId.Home || state.activeScreen == ScreenId.Tasks)
-    val showFloatingFab = showFab && !inner && state.activeScreen != ScreenId.Agent && !coverSheetOpen
+    val coverNoteEditing = state.activeScreen == ScreenId.Notes && state.noteEditing
+    val showFloatingFab = showFab && !inner && state.activeScreen != ScreenId.Agent && !coverSheetOpen && !coverNoteEditing
 
     Box(Modifier.fillMaxSize().background(c.surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.fillMaxSize()) {
@@ -166,7 +181,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
                         ScreenId.Home -> OverviewScreen(state, inner, today, taskActions, overviewActions)
                         ScreenId.Tasks -> TasksScreen(state, inner, today, taskActions)
                         ScreenId.Agent -> LookupScreen(inner)
-                        ScreenId.Notes -> NotesScreen(state, inner)
+                        ScreenId.Notes -> NotesScreen(state, inner, noteActions)
                         ScreenId.Settings -> SettingsScreen(state, inner, vm)
                     }
                     if (showFloatingFab) {

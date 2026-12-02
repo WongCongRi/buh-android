@@ -234,7 +234,7 @@ fun SearchOverlay(state: UiState, vm: BuhViewModel) {
     fun open(hit: SearchHit) {
         when (hit) {
             is SearchHit.TaskHit -> vm.openTaskFromSearch(hit.task.id)
-            is SearchHit.NoteHit -> vm.openNoteFromSearch()
+            is SearchHit.NoteHit -> vm.openNoteFromSearch(hit.note.id)
         }
         query = ""
     }

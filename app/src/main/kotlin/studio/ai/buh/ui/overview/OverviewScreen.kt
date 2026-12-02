@@ -4,7 +4,13 @@ package studio.ai.buh.ui.overview
 
 import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.using
+import androidx.compose.ui.graphics.graphicsLayer
+import studio.ai.buh.ui.components.buhCard
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -345,8 +351,19 @@ private fun CalendarSection(state: UiState, today: LocalDate, actions: OverviewA
         )
     }
 
-    Column(gestures) {
-        if (!state.calendarExpanded) {
+    // cal-fade-in: 180ms, opacity 0 -> 1 and translateY -4px -> 0, cubic-bezier(.22,1,.36,1)
+    val nudgePx = with(density) { 4.dp.roundToPx() }
+    AnimatedContent(
+        targetState = state.calendarExpanded,
+        modifier = gestures,
+        transitionSpec = {
+            (fadeIn(tween(180, easing = CalFadeEasing)) + slideInVertically(tween(180, easing = CalFadeEasing)) { -nudgePx }) togetherWith
+                fadeOut(tween(90)) using SizeTransform(clip = true) { _, _ -> tween(180, easing = CalFadeEasing) }
+        },
+        label = "calendar-expand",
+    ) { expanded ->
+      Column {
+        if (!expanded) {
             val slidePx = with(density) { 20.dp.roundToPx() }
             AnimatedContent(
                 targetState = DateKeys.mondayKey(selectedKey, today),
@@ -386,57 +403,240 @@ private fun CalendarSection(state: UiState, today: LocalDate, actions: OverviewA
                 Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(c.text300))
             }
         } else {
-            MonthView(state, today, viewYear, viewMonth, stepMonth, actions)
+            MonthView(
+                state = state,
+                today = today,
+                year = viewYear,
+                month = viewMonth,
+                slideDir = slideDir,
+                stepMonth = stepMonth,
+                onPickYearMonth = { y, m ->
+                    slideDir = if (y * 12 + m >= viewYear * 12 + viewMonth) 1 else -1
+                    viewYear = y
+                    viewMonth = m
+                },
+                actions = actions,
+            )
         }
+      }
     }
 }
 
+private val CalFadeEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val CalSlideEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+
 @Composable
-private fun MonthView(state: UiState, today: LocalDate, year: Int, month: Int, stepMonth: (Int) -> Unit, actions: OverviewActions) {
+private fun Handle(onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().plainClickable(onClick = onClick).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Buh.colors.text300))
+    }
+}
+
+/** Month view (HomeScreen.tsx "month-view"): white card, month/year header, optional month+year picker. */
+@Composable
+private fun MonthView(
+    state: UiState,
+    today: LocalDate,
+    year: Int,
+    month: Int,
+    slideDir: Int,
+    stepMonth: (Int) -> Unit,
+    onPickYearMonth: (Int, Int) -> Unit,
+    actions: OverviewActions,
+) {
     val c = Buh.colors
-    val cells = DateLabels.monthGrid(year, month, today)
-    val indicators = indicatorsFor(cells.mapNotNull { it?.dateKey }, state, today)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    var yearWindowStart by rememberSaveable(year) { mutableIntStateOf(year - 2) }
+    val collapse = {
+        pickerOpen = false
+        actions.onSetCalendarExpanded(false)
+    }
+    val isViewingToday = state.selectedDateKey == state.todayKey && year == today.year && month == today.monthValue
+
+    Column(
+        Modifier.fillMaxWidth().buhCard().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // Header: ‹ [Month ▾] [Year] ›  ......  [Today] ⌃
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${DateKeys.MONTH_NAMES[month - 1]} $year", style = bodyStyle(14f, c.text900, FontWeight.SemiBold))
+            IconAction(Lucide.ChevronLeft, "Previous month", { stepMonth(-1) }, tint = c.text400)
+            Row(
+                Modifier.clip(Buh.shapes.button).background(if (pickerOpen) c.accent else c.subtle)
+                    .plainClickable { pickerOpen = !pickerOpen }.padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val fg = if (pickerOpen) c.accentFg else c.text900
+                Text(DateKeys.MONTH_NAMES[month - 1], style = bodyStyle(14f, fg, FontWeight.SemiBold, Leading.SNUG), maxLines = 1, softWrap = false)
+                Icon(
+                    Lucide.ChevronDown, null,
+                    Modifier.size(14.dp).graphicsLayer { rotationZ = if (pickerOpen) 180f else 0f; alpha = 0.65f },
+                    tint = fg,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier.clip(Buh.shapes.button).background(if (pickerOpen) c.accent else c.subtle)
+                    .plainClickable { pickerOpen = !pickerOpen }.padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text("$year", style = bodyStyle(13.5f, if (pickerOpen) c.accentFg else c.text700, FontWeight.SemiBold, Leading.SNUG, tabular = true))
+            }
+            IconAction(Lucide.ChevronRight, "Next month", { stepMonth(1) }, tint = c.text400)
             Spacer(Modifier.weight(1f))
-            IconAction(Lucide.ChevronLeft, "Previous month", { stepMonth(-1) }, tint = c.text500)
-            IconAction(Lucide.ChevronRight, "Next month", { stepMonth(1) }, tint = c.text500)
+            if (!isViewingToday) {
+                Chip("Today", ChipTone.AccentSoft, {
+                    actions.onSelectDate(state.todayKey)
+                    onPickYearMonth(today.year, today.monthValue)
+                    collapse()
+                }, weight = FontWeight.SemiBold)
+            }
+            IconAction(Lucide.ChevronUp, "Collapse monthly view", collapse, tint = c.text400)
         }
-        Row(Modifier.fillMaxWidth()) {
-            for (wd in listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text(wd, style = bodyStyle(11f, c.text400, FontWeight.Medium))
+
+        if (pickerOpen) {
+            MonthYearPicker(
+                state = state,
+                today = today,
+                viewYear = year,
+                viewMonth = month,
+                yearWindowStart = yearWindowStart,
+                onYearWindow = { yearWindowStart += it * 5 },
+                onYear = { onPickYearMonth(it, month) },
+                onMonth = {
+                    onPickYearMonth(year, it)
+                    pickerOpen = false
+                },
+            )
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (wd in listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(wd, style = bodyStyle(11f, c.text400, FontWeight.Medium, Leading.TIGHT))
+                    }
                 }
             }
-        }
-        for (week in cells.chunked(7)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (cell in week) {
-                    if (cell == null) {
-                        Spacer(Modifier.weight(1f))
-                    } else {
-                        val active = cell.dateKey == state.selectedDateKey
-                        val isToday = cell.dateKey == state.todayKey
-                        val shape = Buh.shapes.button
-                        val bg = when { active -> c.accent; isToday -> c.accentSoft; else -> Color.Transparent }
-                        val fg = when { active -> c.accentFg; isToday -> c.accentText; else -> c.text700 }
-                        Column(
-                            Modifier.weight(1f).clip(shape).background(bg).plainClickable { actions.onSelectDate(cell.dateKey) }.padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(cell.dayNum, style = bodyStyle(13f, fg, FontWeight.SemiBold, Leading.NONE, tabular = true))
-                            DayBlips(indicators[cell.dateKey], active, isToday, fg)
+            val slidePx = with(density) { 20.dp.roundToPx() }
+            AnimatedContent(
+                targetState = year * 12 + (month - 1),
+                transitionSpec = {
+                    (slideInHorizontally(tween(180, easing = CalSlideEasing)) { slidePx * slideDir } + fadeIn(tween(180, easing = CalSlideEasing))) togetherWith
+                        fadeOut(tween(90))
+                },
+                label = "month-page",
+            ) { monthIndex ->
+                val cells = DateLabels.monthGrid(monthIndex / 12, monthIndex % 12 + 1, today)
+                val indicators = indicatorsFor(cells.mapNotNull { it?.dateKey }, state, today)
+                Column(Modifier.fillMaxWidth().padding(2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (week in cells.chunked(7)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (cell in week) {
+                                if (cell == null) {
+                                    Spacer(Modifier.weight(1f).height(32.dp))
+                                } else {
+                                    val active = cell.dateKey == state.selectedDateKey
+                                    val isToday = cell.dateKey == state.todayKey
+                                    val shape = Buh.shapes.button
+                                    val bg = when { active -> c.accent; isToday -> c.accentSoft; else -> Color.Transparent }
+                                    val fg = when { active -> c.accentFg; isToday -> c.accentText; else -> c.text700 }
+                                    var m = Modifier.weight(1f).height(32.dp).clip(shape).background(bg)
+                                    if (!active && isToday) m = m.border(1.dp, c.accent, shape)
+                                    Column(
+                                        // handleDaySelect(dateKey, collapseMonth = true)
+                                        m.plainClickable {
+                                            actions.onSelectDate(cell.dateKey)
+                                            collapse()
+                                        },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Text(
+                                            cell.dayNum,
+                                            style = bodyStyle(13f, fg, if (isToday && !active) FontWeight.SemiBold else FontWeight.Medium, Leading.NONE, tabular = true),
+                                        )
+                                        DayBlips(indicators[cell.dateKey], active, isToday, fg)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        Box(
-            Modifier.fillMaxWidth().plainClickable { actions.onSetCalendarExpanded(false) }.padding(vertical = 6.dp),
-            contentAlignment = Alignment.Center,
+        Handle(collapse)
+    }
+}
+
+/** Combined month + year selector: 5-year strip and a 4x3 month grid with activity dots. */
+@Composable
+private fun MonthYearPicker(
+    state: UiState,
+    today: LocalDate,
+    viewYear: Int,
+    viewMonth: Int,
+    yearWindowStart: Int,
+    onYearWindow: (Int) -> Unit,
+    onYear: (Int) -> Unit,
+    onMonth: (Int) -> Unit,
+) {
+    val c = Buh.colors
+    val prefix = "$viewYear-"
+    val taskMonths = state.tasks.filter { !it.isInbox && it.dateKey.startsWith(prefix) }
+        .mapNotNull { it.dateKey.substring(5, 7).toIntOrNull() }.toSet()
+    val eventMonths = state.events.flatMap { listOfNotNull(it.dateKey, it.endDateKey) }
+        .filter { it.startsWith(prefix) }.mapNotNull { it.substring(5, 7).toIntOrNull() }.toSet()
+
+    Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(Buh.shapes.button).background(c.subtle).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(c.text300))
+            IconAction(Lucide.ChevronLeft, "Earlier years", { onYearWindow(-1) }, tint = c.text400)
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (yr in yearWindowStart until yearWindowStart + 5) {
+                    val active = yr == viewYear
+                    val current = yr == today.year
+                    val shape = Buh.shapes.button
+                    var m = Modifier.weight(1f).clip(shape).background(
+                        when { active -> c.accent; current -> c.accentSoft; else -> Color.Transparent },
+                    )
+                    if (!active && current) m = m.border(1.dp, c.accent, shape)
+                    Box(m.plainClickable { onYear(yr) }.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            "$yr",
+                            style = bodyStyle(12.5f, when { active -> c.accentFg; current -> c.accentText; else -> c.text600 }, FontWeight.SemiBold, Leading.TIGHT, tabular = true),
+                        )
+                    }
+                }
+            }
+            IconAction(Lucide.ChevronRight, "Later years", { onYearWindow(1) }, tint = c.text400)
+        }
+        for (row in 0 until 3) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (col in 0 until 4) {
+                    val m1 = row * 4 + col + 1
+                    val active = m1 == viewMonth
+                    val current = viewYear == today.year && m1 == today.monthValue
+                    val shape = Buh.shapes.button
+                    var m = Modifier.weight(1f).clip(shape).background(
+                        when { active -> c.accent; current -> c.accentSoft; else -> c.subtle },
+                    )
+                    if (!active && current) m = m.border(1.dp, c.accent, shape)
+                    Column(
+                        m.plainClickable { onMonth(m1) }.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            DateKeys.SHORT_MONTHS[m1 - 1],
+                            style = bodyStyle(13f, when { active -> c.accentFg; current -> c.accentText; else -> c.text700 }, FontWeight.SemiBold, Leading.NONE),
+                        )
+                        Row(Modifier.padding(top = 4.dp).height(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (m1 in eventMonths) Dot(if (c.isDark || active) Color.White else Color.Black, 4)
+                            if (m1 in taskMonths) Dot(if (active) Color.White else c.accent, 4)
+                        }
+                    }
+                }
+            }
         }
     }
 }

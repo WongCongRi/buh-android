@@ -16,6 +16,7 @@ object Leading {
     const val TIGHT = 1.25f
     const val SNUG = 1.375f
     const val NORMAL = 1.5f
+    const val RELAXED = 1.625f
 }
 
 fun bodyStyle(
