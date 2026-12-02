@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
@@ -27,6 +28,12 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { vm.onSystemStatusMaybeChanged() }
+
+    /** Google's one-time consent screen for Calendar + Tasks access. */
+    private val googleConsent =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            vm.onGoogleConsentResult(result.resultCode == RESULT_OK, result.data)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +55,14 @@ class MainActivity : ComponentActivity() {
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
+            LaunchedEffect(state.googleConsentRequest) {
+                if (state.googleConsentRequest > 0) {
+                    vm.takeGoogleConsentIntent()?.let { pending ->
+                        runCatching { googleConsent.launch(IntentSenderRequest.Builder(pending.intentSender).build()) }
+                            .onFailure { vm.onGoogleConsentResult(false, null) }
+                    }
+                }
+            }
             BuhTheme(state.decisions.visualStyle, state.isDark, state.decisions.accentColor) {
                 AppShell(state, vm, onExit = { finish() })
             }
@@ -57,6 +72,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.onForeground()
     }
 
     override fun onResume() {
@@ -69,6 +89,7 @@ class MainActivity : ComponentActivity() {
     /** Flush-on-hide (requirement 4.4): write pending changes as soon as the app leaves the screen. */
     override fun onStop() {
         vm.flushNow()
+        vm.onBackground()
         super.onStop()
     }
 

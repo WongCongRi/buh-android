@@ -107,4 +107,9 @@ dependencies {
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)
     implementation(libs.kotlinx.coroutines.play.services)
+
+    // Google Calendar & Tasks: OAuth scopes via the Identity AuthorizationClient (token kept in
+    // memory only), background sync with WorkManager.
+    implementation(libs.play.services.auth)
+    implementation(libs.androidx.work.runtime)
 }

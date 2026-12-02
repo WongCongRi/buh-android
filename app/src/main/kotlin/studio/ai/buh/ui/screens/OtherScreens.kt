@@ -168,7 +168,7 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
             SectionLabel("Coming next")
             NotPortedYet(
                 "Not ported yet",
-                "Task lists & note folders, completed-task history, notification debug logs, Google Calendar & Tasks, and TickTick export.",
+                "Task lists & note folders, completed-task history, notification debug logs, and TickTick export.",
             )
         }
     }
@@ -176,6 +176,7 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             NotificationsSection(state, vm)
             SyncSection(state, vm)
+            GoogleSection(state, vm)
         }
     }
 
@@ -261,6 +262,104 @@ private fun SyncSection(state: UiState, vm: BuhViewModel) {
             }
         }
     }
+}
+
+/**
+ * Google Calendar & Tasks. Connecting is the explicit opt-in; after that, sync runs by itself
+ * (no manual reconnect or "push" needed — those were PWA limitations).
+ */
+@Composable
+private fun GoogleSection(state: UiState, vm: BuhViewModel) {
+    val c = Buh.colors
+    val g = state.google
+    val chipPad = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("Google Calendar & Tasks")
+        Column(Modifier.fillMaxWidth().buhCard()) {
+            if (!g.connected) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Connect once and buh. keeps Google Calendar and Google Tasks in sync in the background, even when the app is closed.",
+                        style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().clip(Buh.shapes.button).background(c.card).border(1.dp, c.cardBorder, Buh.shapes.button)
+                            .plainClickable(enabled = !g.connecting) { vm.connectGoogle() }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (g.connecting) "Connecting…" else "Connect Google Calendar & Tasks",
+                            style = bodyStyle(14f, c.text900, FontWeight.Medium, Leading.TIGHT),
+                        )
+                    }
+                }
+            } else {
+                val googleTasks = state.tasks.count { it.source == studio.ai.buh.model.ItemSource.Google }
+                val googleEvents = state.events.count { it.source == studio.ai.buh.model.ItemSource.Google }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(g.email ?: "Google account", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG), maxLines = 1)
+                        val line = when {
+                            g.needsReconnect -> "Google needs you to approve access again"
+                            g.syncing -> "Syncing…"
+                            g.lastSyncedAtMs != null ->
+                                "Synced ${syncClock(g.lastSyncedAtMs, state.settings.timeFormat ?: TimeFormat.H24)} · $googleTasks tasks · $googleEvents events"
+                            else -> "Connecting…"
+                        }
+                        Text(line, style = bodyStyle(12.5f, if (g.needsReconnect) c.danger else c.text500, leading = Leading.TIGHT, tabular = true))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (g.needsReconnect) {
+                        Chip("Reconnect", ChipTone.Accent, { vm.connectGoogle() }, size = 13f, padding = chipPad)
+                    } else {
+                        Chip("Sync now", ChipTone.AccentSoft, { vm.syncGoogleNow() }, size = 13f, padding = chipPad)
+                    }
+                }
+                Hairline()
+                SettingRow("Google Tasks", "Two-way: edits, completions and deletes sync both ways") {
+                    Toggle(state.settings.googleTasksSync) { vm.setGoogleTasksSync(it) }
+                }
+                Hairline()
+                SettingRow("Google Calendar", "Show your primary calendar beside your schedule blocks") {
+                    Toggle(state.settings.googleCalendarSync) { vm.setGoogleCalendarSync(it) }
+                }
+                Hairline()
+                SettingRow("Save new items to Google", "New tasks go to Google Tasks and new blocks to Google Calendar") {
+                    Toggle(g.autoPush) { vm.setGoogleAutoPush(it) }
+                }
+                val localOpen = state.tasks.count { it.source != studio.ai.buh.model.ItemSource.Google && !it.completed }
+                if (state.settings.googleTasksSync && localOpen > 0) {
+                    Hairline()
+                    SettingRow(
+                        "Move existing tasks",
+                        if (localOpen == 1) "1 open buh. task isn't in Google Tasks yet" else "$localOpen open buh. tasks aren't in Google Tasks yet",
+                    ) {
+                        Chip("Move", ChipTone.Subtle, { vm.moveOpenTasksToGoogle() }, size = 13f, padding = chipPad)
+                    }
+                }
+                Hairline()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Disconnecting removes Google items from this device only.",
+                        style = bodyStyle(12f, c.text400, leading = Leading.SNUG),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Chip("Disconnect", ChipTone.Subtle, { vm.disconnectGoogle() }, size = 13f, padding = chipPad)
+                }
+            }
+            g.error?.let {
+                Text(it, style = bodyStyle(12.5f, c.danger, leading = Leading.SNUG), modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+            }
+        }
+    }
+}
+
+private fun syncClock(ms: Long, format: TimeFormat): String {
+    val t = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+    return studio.ai.buh.logic.TimeFormats.formatTimeDisplay(studio.ai.buh.logic.TimeFormats.toStoredLabel(t.hour, t.minute), format)
 }
 
 /** SettingsScreen.tsx → Notifications. */

@@ -82,7 +82,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
         }
     }
 
-    val taskActions = remember(vm) { TaskActions(vm::selectTask, vm::toggleTask, vm::updateTask, vm::deleteTask) }
+    val taskActions = remember(vm) { TaskActions(vm::selectTask, vm::toggleTask, vm::updateTask, vm::deleteTask, vm::sendTaskToGoogle) }
     val overviewActions = remember(vm) {
         OverviewActions(
             onSelectDate = vm::setSelectedDate,
@@ -155,6 +155,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
                 ) { Icon(Lucide.Search, "Search tasks and notes", Modifier.size(18.dp), tint = c.text600) }
             }
             Hairline()
+            GoogleReconnectBanner(state, vm)
             if (showBar) QuickCaptureBar(state, vm)
 
             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -208,6 +209,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
         }
         QuickAddSheet(state, inner, vm)
         SearchOverlay(state, vm)
+        GoogleDeleteDialog(state, vm)
         ToastHost(state.toast, bottomOffset = if (inner) 16.dp else 70.dp)
     }
 }

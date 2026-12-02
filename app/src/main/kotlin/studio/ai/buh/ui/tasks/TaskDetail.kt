@@ -105,6 +105,7 @@ fun TaskDetailPane(
     onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
     framed: Boolean = true,
+    onSendToGoogle: (() -> Unit)? = null,
 ) {
     val c = Buh.colors
     Column(modifier.fillMaxSize().then(if (framed) Modifier.buhCard() else Modifier)) {
@@ -121,6 +122,15 @@ fun TaskDetailPane(
                 Text(if (task.completed) "Completed" else "Mark complete", style = bodyStyle(13.5f, doneFg, FontWeight.Medium, Leading.TIGHT))
             }
             Spacer(Modifier.weight(1f))
+            if (onSendToGoogle != null) {
+                // TaskDetailPane.tsx "Add to Google Tasks": moves the task into Google Tasks.
+                Box(
+                    Modifier.clip(Buh.shapes.button).background(c.accentSoft).plainClickable(onClick = onSendToGoogle)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text("Google", style = bodyStyle(12.5f, c.accentText, FontWeight.Medium, Leading.TIGHT), maxLines = 1)
+                }
+            }
             IconAction(Lucide.Trash2, "Delete task", onDelete, tint = c.text400, padding = 8.dp)
             if (onClose != null) IconAction(Lucide.X, "Close detail", onClose, tint = c.text400, padding = 8.dp)
         }

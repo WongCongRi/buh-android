@@ -264,7 +264,18 @@ class ReminderReceiver : BroadcastReceiver() {
         }
         val updated = saved.copy(tasks = tasks)
         store.save(updated)
-        if (event !is ReminderEvent.Fired) ReminderScheduler.reschedule(context, updated.tasks, updated.settings)
+        if (event !is ReminderEvent.Fired) {
+            ReminderScheduler.reschedule(context, updated.tasks, updated.settings)
+            // Done / Snooze on a Google Task with the app closed: send it to Google straight away.
+            val taskId = when (event) {
+                is ReminderEvent.Fired -> event.taskId
+                is ReminderEvent.Snooze -> event.taskId
+                is ReminderEvent.Done -> event.taskId
+            }
+            if (saved.tasks.any { it.id == taskId && it.source == studio.ai.buh.model.ItemSource.Google }) {
+                studio.ai.buh.google.GoogleSyncWorker.flushSoon(context)
+            }
+        }
     }
 }
 

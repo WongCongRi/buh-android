@@ -62,10 +62,23 @@ With the secrets set, CI also produces a signed `.aab` (for Play) and a signed `
 - Natural-language quick add (`quickAddParser.ts` port) with live token highlighting, list/repeat pickers, reminder/repeat preview, and the Settings switch.
 - Parity tests: CI runs the web's TypeScript parser with Bun (`parity/`) and fails if the Kotlin port differs on any field or highlight token.
 
+**Milestones 3–4 (added):** reminders with AlarmManager (Snooze/Done actions, re-armed after reboot); buh. Cloud sync with Firestore.
+
+**Milestone 5 (added): Google Calendar & Tasks**
+- Connect once in Settings. That's the explicit opt-in. After that, sync runs by itself. Android refreshes Google access silently, so there is no manual reconnect or push step; the web app needs those only because it is a PWA. The access token is kept in memory only.
+- Google Tasks, two-way: create, edit, complete, move between lists, and delete. Edits that haven't been sent yet are merged with the web's offline-priority 3-way merge. The ⏰ Time / ↻ Repeat / 🔔 Notify lines in a task's notes match the web app.
+- Google Calendar: the primary calendar is mirrored (30 days back, 90 ahead). Schedule blocks can be created in Google and deleted from it.
+- "Save new items to Google" (on by default): new tasks and blocks go straight to Google. There is a "Google" button on each buh. task, and "Move existing tasks" in Settings.
+- When syncing runs:
+  - immediately after each change;
+  - every 60s while the app is open;
+  - every ~15 min in the background (WorkManager), even with the app closed, so tasks added in the Google Tasks app get their buh. reminders;
+  - as soon as the network returns after offline edits.
+- Deleting a Google item asks for confirmation. There is one banner, shown only if Google needs the user to approve access again.
+
 **Not ported yet:**
-- Firestore sync; Google Tasks and Calendar.
-- Reminders: AlarmManager and FCM.
-- Lookup; most of Settings (lists/folders, history, notifications, sync, export).
+- FCM.
+- Lookup; most of Settings (lists/folders, history, debug logs, export).
 - Live Markdown rendering in notes (the toggle is stored only); drag-to-reorder notes.
 
 ## Building locally (optional)

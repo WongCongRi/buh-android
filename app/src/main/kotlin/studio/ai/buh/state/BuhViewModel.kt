@@ -3,9 +3,18 @@ package studio.ai.buh.state
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.app.PendingIntent
+import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import studio.ai.buh.google.GoogleAuth
+import studio.ai.buh.google.GoogleHost
+import studio.ai.buh.google.GoogleSnapshot
+import studio.ai.buh.google.GoogleStatus
+import studio.ai.buh.google.GoogleSync
+import studio.ai.buh.google.GoogleSyncWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,7 +96,19 @@ data class UiState(
     /** Recently used accent colours (synced in preferences/workspace; Settings shows the last 5). */
     val recentColors: List<String> = InitialData.RECENT_COLORS,
     val cloud: CloudStatus = CloudStatus(),
+    // ---- Google Calendar & Tasks ----
+    val google: GoogleStatus = GoogleStatus(),
+    /** Incremented to ask the activity to show Google's consent screen. */
+    val googleConsentRequest: Int = 0,
+    /** Deleting a Google item asks first (the only confirmation prompt in the app). */
+    val pendingGoogleDelete: PendingGoogleDelete? = null,
+    /** The "Reconnect Google" banner was dismissed (until the next time it's needed). */
+    val googleBannerDismissed: Boolean = false,
 )
+
+enum class GoogleItemKind { Task, Event }
+
+data class PendingGoogleDelete(val kind: GoogleItemKind, val id: String, val title: String)
 
 /** NotesScreen: `notes.find(selected) || notes[0]` */
 val UiState.activeNote: NoteItem?
@@ -147,6 +168,181 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCloudSyncEnabled(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(buhCloudSync = on)) }
 
+    // ---- Google Calendar & Tasks ----------------------------------------------------------------
+
+    /** Google sync reads and writes the live state while the app is running. */
+    private val googleHost = object : GoogleHost {
+        override fun read(): GoogleSnapshot = _state.value.let { GoogleSnapshot(it.tasks, it.events, it.settings) }
+
+        override fun write(transform: (GoogleSnapshot) -> GoogleSnapshot) = _state.update { s ->
+            val next = transform(GoogleSnapshot(s.tasks, s.events, s.settings))
+            if (next.tasks == s.tasks && next.events == s.events) s else s.copy(tasks = next.tasks, events = next.events)
+        }
+    }
+    private var pendingConsent: PendingIntent? = null
+    private var googleTicker: Job? = null
+    private var lastGoogleFullSync = 0L
+
+    private fun googleSyncNow(minGapMs: Long = 0) {
+        if (!GoogleSync.isConnected) return
+        val now = System.currentTimeMillis()
+        if (now - lastGoogleFullSync < minGapMs) return
+        lastGoogleFullSync = now
+        viewModelScope.launch {
+            val outcome = GoogleSync.sync(googleHost, pull = true)
+            if (outcome == GoogleSync.Outcome.Offline && GoogleSync.hasPendingPush(googleHost.read())) {
+                GoogleSyncWorker.flushSoon(getApplication())
+            }
+        }
+    }
+
+    /** Send local Google edits ~550ms after they happen (web: debounced auto-sync of Google edits). */
+    private fun googlePushSoon() {
+        if (!GoogleSync.isConnected || !GoogleSync.hasPendingPush(googleHost.read())) return
+        viewModelScope.launch {
+            when (GoogleSync.sync(googleHost, pull = false)) {
+                GoogleSync.Outcome.Offline, GoogleSync.Outcome.Failed -> GoogleSyncWorker.flushSoon(getApplication())
+                else -> Unit
+            }
+        }
+    }
+
+    /** App visible: sync now (at most every 45s) and every 60s while open (at most every 150s), like the web. */
+    fun onForeground() {
+        googleSyncNow(minGapMs = 45_000)
+        googleTicker?.cancel()
+        googleTicker = viewModelScope.launch {
+            while (true) {
+                delay(60_000)
+                googleSyncNow(minGapMs = 150_000)
+            }
+        }
+    }
+
+    /** App hidden: stop the foreground ticker; unsent Google changes go out via WorkManager. */
+    fun onBackground() {
+        googleTicker?.cancel()
+        googleTicker = null
+        if (GoogleSync.hasPendingPush(googleHost.read())) GoogleSyncWorker.flushSoon(getApplication())
+    }
+
+    /** Settings → Connect (explicit opt-in) and the banner's Reconnect. */
+    fun connectGoogle() {
+        viewModelScope.launch {
+            GoogleSync.setConnecting(true)
+            when (val outcome = GoogleAuth.authorize(getApplication())) {
+                is GoogleAuth.Outcome.Granted -> onGoogleGranted(outcome.email)
+                is GoogleAuth.Outcome.NeedsConsent -> {
+                    pendingConsent = outcome.intent
+                    _state.update { it.copy(googleConsentRequest = it.googleConsentRequest + 1) }
+                }
+                is GoogleAuth.Outcome.Failed ->
+                    GoogleSync.setConnecting(false, "Couldn't reach Google. Check your connection and try again.")
+            }
+        }
+    }
+
+    fun takeGoogleConsentIntent(): PendingIntent? = pendingConsent.also { pendingConsent = null }
+
+    fun onGoogleConsentResult(ok: Boolean, data: Intent?) {
+        if (!ok) {
+            GoogleSync.setConnecting(false)
+            return
+        }
+        when (val outcome = GoogleAuth.fromConsent(getApplication(), data)) {
+            is GoogleAuth.Outcome.Granted -> viewModelScope.launch { onGoogleGranted(outcome.email) }
+            else -> GoogleSync.setConnecting(false, "Google access wasn't granted. Try connecting again.")
+        }
+    }
+
+    private suspend fun onGoogleGranted(email: String?) {
+        GoogleSync.markConnected(email ?: _state.value.cloud.email)
+        _state.update {
+            it.copy(settings = it.settings.copy(googleCalendarSync = true, googleTasksSync = true), googleBannerDismissed = false)
+        }
+        GoogleSyncWorker.schedulePeriodic(getApplication())
+        lastGoogleFullSync = System.currentTimeMillis()
+        if (GoogleSync.sync(googleHost, pull = true) == GoogleSync.Outcome.Ok) flashToast("Google Calendar & Tasks synced")
+    }
+
+    fun disconnectGoogle() {
+        viewModelScope.launch {
+            GoogleSyncWorker.cancelAll(getApplication())
+            GoogleSync.forget(googleHost, tasks = true, events = true, disconnect = true)
+        }
+    }
+
+    fun syncGoogleNow() = googleSyncNow()
+
+    fun setGoogleAutoPush(on: Boolean) = GoogleSync.setAutoPush(on)
+
+    /** Turning a service off removes its mirrored items from this device only. */
+    fun setGoogleTasksSync(on: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(googleTasksSync = on)) }
+        viewModelScope.launch {
+            if (on) googleSyncNow() else GoogleSync.forget(googleHost, tasks = true, events = false, disconnect = false)
+        }
+    }
+
+    fun setGoogleCalendarSync(on: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(googleCalendarSync = on)) }
+        viewModelScope.launch {
+            if (on) googleSyncNow() else GoogleSync.forget(googleHost, tasks = false, events = true, disconnect = false)
+        }
+    }
+
+    fun dismissGoogleBanner() = _state.update { it.copy(googleBannerDismissed = true) }
+
+    private fun sendsTasksToGoogle(s: UiState) = GoogleSync.autoPush && s.settings.googleTasksSync
+
+    /** Task detail → "Send to Google Tasks": the task moves to Google Tasks (web: requestPushLocalTaskToGoogle). */
+    fun sendTaskToGoogle(id: String) {
+        var title: String? = null
+        _state.update { s ->
+            val t = s.tasks.firstOrNull { it.id == id && it.source != ItemSource.Google } ?: return@update s
+            val g = GoogleSync.asGoogleTask(t)
+            title = t.title
+            s.copy(
+                tasks = s.tasks.map { if (it.id == id) g else it },
+                selectedTaskId = if (s.selectedTaskId == id) g.id else s.selectedTaskId,
+            )
+        }
+        title?.let { flashToast("Moved \"$it\" to Google Tasks") }
+    }
+
+    /** Settings → move every open buh. task to Google Tasks at once. */
+    fun moveOpenTasksToGoogle() {
+        var moved = 0
+        _state.update { s ->
+            moved = 0
+            val ids = HashMap<String, String>()
+            val tasks = s.tasks.map { t ->
+                if (t.source == ItemSource.Google || t.completed) t
+                else GoogleSync.asGoogleTask(t).also { ids[t.id] = it.id; moved++ }
+            }
+            s.copy(tasks = tasks, selectedTaskId = s.selectedTaskId?.let { ids[it] ?: it })
+        }
+        if (moved > 0) flashToast(if (moved == 1) "Moved 1 task to Google Tasks" else "Moved $moved tasks to Google Tasks")
+    }
+
+    fun confirmGoogleDelete() {
+        val pending = _state.value.pendingGoogleDelete ?: return
+        when (pending.kind) {
+            GoogleItemKind.Task -> removeTask(pending.id)
+            GoogleItemKind.Event -> _state.update { s -> s.copy(events = s.events.filterNot { it.id == pending.id }) }
+        }
+        _state.update { it.copy(pendingGoogleDelete = null) }
+        val where = if (pending.kind == GoogleItemKind.Task) "Google Tasks" else "Google Calendar"
+        flashToast("Removed \"${pending.title}\" from $where")
+    }
+
+    fun cancelGoogleDelete() = _state.update { it.copy(pendingGoogleDelete = null) }
+
+    override fun onCleared() {
+        if (GoogleSync.liveHost === googleHost) GoogleSync.liveHost = null
+        super.onCleared()
+    }
+
     init {
         // Re-arm reminder alarms 150ms after task/settings changes (web: SYNC_LOCAL_REMINDERS debounce).
         viewModelScope.launch {
@@ -163,6 +359,22 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         cloud.start()
         viewModelScope.launch {
             _state.debounce(100).collect { cloud.onStateChanged(it) }
+        }
+        // Google Calendar & Tasks: status for Settings/banner, and sending local edits as they happen.
+        GoogleSync.init(app)
+        GoogleSync.liveHost = googleHost
+        if (GoogleSync.isConnected) GoogleSyncWorker.schedulePeriodic(app)
+        viewModelScope.launch {
+            GoogleSync.status.collect { st ->
+                _state.update { it.copy(google = st, googleBannerDismissed = st.needsReconnect && it.googleBannerDismissed) }
+            }
+        }
+        viewModelScope.launch {
+            _state.map { it.tasks to it.events }
+                .distinctUntilChanged()
+                .drop(1)
+                .debounce(550)
+                .collect { googlePushSoon() }
         }
         // Debounced save (450ms, like the web's debounced cloud writes) whenever persisted fields change.
         viewModelScope.launch {
@@ -297,6 +509,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     fun handleBack(isInner: Boolean): Boolean {
         val s = _state.value
         when {
+            s.pendingGoogleDelete != null -> cancelGoogleDelete()
             s.searchOpen -> setSearchOpen(false)
             s.quickAddOpen -> setQuickAddOpen(false)
             s.noteShiftMode && s.activeScreen == ScreenId.Notes -> setNoteShiftMode(false)
@@ -339,7 +552,17 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(tasks = s.tasks.map { if (it.id == task.id) task else it })
     }
 
-    fun deleteTask(id: String) = _state.update { s ->
+    /** Google Tasks ask for confirmation first (requirement: prompts only for Google deletes). */
+    fun deleteTask(id: String) {
+        val task = _state.value.tasks.firstOrNull { it.id == id } ?: return
+        if (task.source == ItemSource.Google) {
+            _state.update { it.copy(pendingGoogleDelete = PendingGoogleDelete(GoogleItemKind.Task, id, task.title)) }
+        } else {
+            removeTask(id)
+        }
+    }
+
+    private fun removeTask(id: String) = _state.update { s ->
         s.copy(tasks = s.tasks.filterNot { it.id == id }, selectedTaskId = if (s.selectedTaskId == id) null else s.selectedTaskId)
     }
 
@@ -353,7 +576,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             explicitRepeat = explicitRepeat,
             nlpEnabled = s.settings.nlpQuickParse,
         ) ?: return false
-        _state.update { it.copy(tasks = it.tasks + task, quickAddOpen = false) }
+        val saved = if (sendsTasksToGoogle(s)) GoogleSync.asGoogleTask(task) else task
+        _state.update { it.copy(tasks = it.tasks + saved, quickAddOpen = false) }
         // Web: ask for notification permission when a quick-added task carries reminders.
         if (!task.reminders.isNullOrEmpty() && !Notifications.canPost(getApplication())) requestNotificationPermission()
         return true
@@ -378,10 +602,19 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             recurrence = recurrence,
             source = ItemSource.Local,
         )
-        _state.update { it.copy(events = it.events + event) }
+        val toGoogle = GoogleSync.autoPush && _state.value.settings.googleCalendarSync
+        val saved = if (toGoogle) GoogleSync.asGoogleEvent(event) else event
+        _state.update { it.copy(events = it.events + saved) }
     }
 
-    fun deleteEvent(id: String) = _state.update { s -> s.copy(events = s.events.filterNot { it.id == id }) }
+    fun deleteEvent(id: String) {
+        val ev = _state.value.events.firstOrNull { it.id == id } ?: return
+        if (ev.source == ItemSource.Google) {
+            _state.update { it.copy(pendingGoogleDelete = PendingGoogleDelete(GoogleItemKind.Event, id, ev.title)) }
+        } else {
+            _state.update { s -> s.copy(events = s.events.filterNot { it.id == id }) }
+        }
+    }
 
     /** Calendar-plus action on a block: create a task on the block's date/time. */
     fun convertEventToTask(ev: CalendarEvent) {
@@ -395,7 +628,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             category = if (ev.calendarName in s.taskLists) ev.calendarName else s.taskLists.firstOrNull() ?: "Personal",
             source = ItemSource.Local,
         )
-        _state.update { it.copy(tasks = it.tasks + task) }
+        val saved = if (sendsTasksToGoogle(s)) GoogleSync.asGoogleTask(task) else task
+        _state.update { it.copy(tasks = it.tasks + saved) }
         showToast("Added as task")
         viewModelScope.launch {
             delay(2600)

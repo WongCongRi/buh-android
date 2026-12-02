@@ -213,6 +213,7 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
                             onUpdate = tasks.onUpdate,
                             onDelete = { tasks.onDelete(selectedTask.id) },
                             onClose = { tasks.onSelect(null) },
+                            onSendToGoogle = studio.ai.buh.ui.tasks.sendToGoogleAction(state, selectedTask, tasks),
                         )
                     } else {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -247,6 +248,7 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
                     onDelete = { tasks.onDelete(t.id) },
                     onClose = { tasks.onSelect(null) },
                     framed = false,
+                    onSendToGoogle = studio.ai.buh.ui.tasks.sendToGoogleAction(state, t, tasks),
                 )
             }
         }

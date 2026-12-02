@@ -60,7 +60,16 @@ class TaskActions(
     val onToggle: (String) -> Unit,
     val onUpdate: (TaskItem) -> Unit,
     val onDelete: (String) -> Unit,
+    val onSendToGoogle: (String) -> Unit = {},
 )
+
+/** "Send to Google Tasks" is offered on buh. tasks once Google Tasks is connected. */
+fun sendToGoogleAction(state: UiState, task: TaskItem, actions: TaskActions): (() -> Unit)? =
+    if (state.google.connected && state.settings.googleTasksSync && task.source != studio.ai.buh.model.ItemSource.Google) {
+        { actions.onSendToGoogle(task.id) }
+    } else {
+        null
+    }
 
 /** TasksScreen.tsx */
 @Composable
@@ -118,6 +127,7 @@ fun TasksScreen(state: UiState, inner: Boolean, today: LocalDate, actions: TaskA
                         onUpdate = actions.onUpdate,
                         onDelete = { actions.onDelete(selectedTask.id) },
                         onClose = null,
+                        onSendToGoogle = sendToGoogleAction(state, selectedTask, actions),
                     )
                 }
             }
@@ -136,6 +146,7 @@ fun TasksScreen(state: UiState, inner: Boolean, today: LocalDate, actions: TaskA
                     onDelete = { actions.onDelete(t.id) },
                     onClose = { actions.onSelect(null) },
                     framed = false,
+                    onSendToGoogle = sendToGoogleAction(state, t, actions),
                 )
             }
         }
