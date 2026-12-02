@@ -31,7 +31,10 @@ class QuickAddParityTest {
     @Test fun kotlinParserMatchesTypeScript() {
         val path = System.getProperty("buh.golden").orEmpty()
         val file = File(path)
-        assumeTrue("Golden fixtures not generated (run parity/ with Bun); skipping parity check.", path.isNotEmpty() && file.exists())
+        val present = path.isNotEmpty() && file.exists()
+        // On CI the fixtures are always generated first, so a missing file is a failure, not a skip.
+        if (System.getenv("CI") == "true" && !present) fail("Golden fixtures missing on CI: $path")
+        assumeTrue("Golden fixtures not generated (run parity/ with Bun); skipping parity check.", present)
 
         val root = Json.parseToJsonElement(file.readText()).jsonObject
         val zone = ZoneId.of(root["tz"]?.jsonPrimitive?.contentOrNull ?: "Europe/London")
