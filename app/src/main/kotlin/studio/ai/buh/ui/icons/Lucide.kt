@@ -1,6 +1,7 @@
 package studio.ai.buh.ui.icons
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -143,3 +144,20 @@ object Lucide {
     val ListIcon = build("List", listOf("M3 12h.01", "M3 18h.01", "M3 6h.01", "M8 12h13", "M8 18h13", "M8 6h13"))
     val Code2 = build("Code2", listOf("m18 16 4-4-4-4", "m6 8-4 4 4 4", "m14.5 4-5 16"))
 }
+
+/** The app's own "b." mark (public/icon.svg, same paths as the launcher/status icons), filled so it can be tinted. */
+val BuhMark: ImageVector = ImageVector.Builder("BuhMark", 24.dp, 24.dp, 512f, 512f).apply {
+    addPath(
+        pathData = addPathNodes(
+            "M 46 296.16 V 116.03 A 49.07 48.91 0 0 1 144.15 116.03 V 171.17 C 161.31 159.97 189.74 150.96 215.52 150.96 " +
+                "C 297.01 150.96 356.02 213.1 356.02 289.67 C 356.02 374.21 286.93 442.82 201.81 442.82 C 115.8 442.82 46 377.12 46 296.16 Z " +
+                "M 140.47 296.09 A 65.94 63.12 0 1 0 272.35 296.09 A 65.94 63.12 0 1 0 140.47 296.09 Z",
+        ),
+        pathFillType = PathFillType.EvenOdd,
+        fill = SolidColor(Color.Black),
+    )
+    addPath(
+        pathData = addPathNodes("M 368.98 397.16 A 48.51 47.72 0 1 0 466 397.16 A 48.51 47.72 0 1 0 368.98 397.16 Z"),
+        fill = SolidColor(Color.Black),
+    )
+}.build()

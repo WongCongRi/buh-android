@@ -95,7 +95,8 @@ object Notifications {
             context,
             code,
             Intent(context, ReminderReceiver::class.java).setAction(action)
-                .putExtra(EXTRA_TASK, s.taskId).putExtra(EXTRA_REMINDER, s.reminderId).putExtra(EXTRA_TAG, s.tag),
+                .putExtra(EXTRA_TASK, s.taskId).putExtra(EXTRA_REMINDER, s.reminderId).putExtra(EXTRA_TAG, s.tag)
+                .putExtra(EXTRA_TRIGGER, s.triggerAtMs).putExtra(EXTRA_TITLE, s.title),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -240,11 +241,20 @@ class ReminderReceiver : BroadcastReceiver() {
             ACTION_SNOOZE -> {
                 Notifications.cancel(context, tag)
                 fired.mark(ReminderSchedule.pairKey(taskId, reminderId), nowMs = now)
+                val trigger = intent.getLongExtra(EXTRA_TRIGGER, now)
+                // The phone snoozes tasks it has (local alarm); a reminder pushed for a task it doesn't
+                // have yet is snoozed by the server instead, so it isn't snoozed twice.
+                if (AppStore(snapshotFile(context)).load()?.tasks?.any { it.id == taskId } == true) {
+                    Push.reportSnoozedLocally(context, taskId, reminderId, trigger)
+                } else {
+                    Push.requestServerSnooze(context, taskId, reminderId, intent.getStringExtra(EXTRA_TITLE).orEmpty(), trigger)
+                }
                 deliver(context, ReminderEvent.Snooze(taskId, reminderId, now))
             }
             ACTION_DONE -> {
                 Notifications.cancel(context, tag)
                 fired.mark(ReminderSchedule.pairKey(taskId, reminderId), nowMs = now)
+                Push.reportDone(context, taskId, reminderId, intent.getLongExtra(EXTRA_TRIGGER, now))
                 deliver(context, ReminderEvent.Done(taskId, reminderId, now))
             }
         }

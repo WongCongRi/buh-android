@@ -123,7 +123,7 @@ fun LookupScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
 private fun Header(state: UiState, vm: BuhViewModel) {
     val c = Buh.colors
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Lucide.CircleHelp, "Lookup", Modifier.size(24.dp), tint = c.accentText)
+        Icon(studio.ai.buh.ui.icons.BuhMark, "Lookup", Modifier.size(22.dp), tint = c.text900)
         Spacer(Modifier.weight(1f))
         val on = state.lookupIncludeAgenda
         Box(

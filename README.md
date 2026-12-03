@@ -91,10 +91,17 @@ With the secrets set, CI also produces a signed `.aab` (for Play) and a signed `
 (`POST /api/agent/check`). To point a build elsewhere, set the `BUH_SERVER_URL` repository variable or
 use `-PbuhServerUrl=...`. With no network, Lookup searches saved tasks, notes and schedule offline. History (last 30) syncs to `users/{uid}/lookupEntries`.
 
+**Markdown in notes:** with a note's Markdown toggle on, text is formatted as you type, and the `**`, `#` and `-`
+symbols show only next to the cursor (port of `markdownLive.ts`). List and search previews show the
+formatted first line.
+
+**Native push (FCM):** when signed in to buh. Cloud, the phone registers with the buh. server, so
+reminders set on other devices arrive while buh. is closed. Snooze and Done are reported back like the
+web Service Worker. This needs a small `server.ts` patch, the FCM API, and one IAM role; see
+[docs/native-fcm-setup.md](docs/native-fcm-setup.md). Settings → Notifications shows the status.
+
 **Not ported yet:**
-- FCM.
-- Parts of Settings (history, debug logs, export).
-- Live Markdown rendering in notes (the toggle is stored only).
+- Parts of Settings (completed-task history, notification debug logs, TickTick export).
 
 ## Building locally (optional)
 

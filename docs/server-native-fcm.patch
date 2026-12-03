@@ -1,0 +1,138 @@
+diff --git a/server.ts b/server.ts
+index 99b38ed..f332258 100644
+--- a/server.ts
++++ b/server.ts
+@@ -10,6 +10,7 @@ import { promisify } from 'util';
+ import zlib from 'zlib';
+ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
++import { getMessaging } from 'firebase-admin/messaging';
+ import * as webpushModule from 'web-push';
+ import type { GoogleGenAI, ThinkingLevel } from '@google/genai';
+ 
+@@ -1339,6 +1340,7 @@ async function startServer() {
+     crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 10);
+ 
+   const getEndpointHost = (endpoint: string): string => {
++    if (endpoint.startsWith('native-fcm:')) return 'android-app';
+     try {
+       return new URL(endpoint).hostname;
+     } catch {
+@@ -1462,6 +1464,30 @@ async function startServer() {
+     }
+   };
+ 
++  // Native Android app (FCM): a device registers as the pseudo-endpoint "native-fcm:<registration token>".
++  // It is stored, owned, scheduled, deduplicated and persisted exactly like a Web Push subscription; only
++  // delivery differs (Firebase Admin Messaging instead of web-push). Native endpoints require a verified uid.
++  const NATIVE_FCM_PREFIX = 'native-fcm:';
++  const NATIVE_FCM_TOKEN_RE = /^[A-Za-z0-9\-_:]{20,4096}$/;
++  const isNativeFcmEndpoint = (endpoint: string): boolean => endpoint.startsWith(NATIVE_FCM_PREFIX);
++
++  const sendNativeFcm = async (endpoint: string, data: Record<string, string>, ttlMs: number) => {
++    const token = endpoint.slice(NATIVE_FCM_PREFIX.length);
++    try {
++      // Data-only, high priority: the app builds the notification itself (Snooze 10m / Done actions).
++      await getMessaging(getApp()).send({ token, data, android: { priority: 'high', ttl: ttlMs } });
++      return { statusCode: 200 };
++    } catch (err: unknown) {
++      const code = (err as { code?: string })?.code || '';
++      const gone =
++        code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token';
++      throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), {
++        statusCode: gone ? 410 : 500,
++        body: code || (err instanceof Error ? err.message : String(err)),
++      });
++    }
++  };
++
+   const validatePushSubscription = (raw: unknown): ValidatedPushSubscription | null => {
+     if (!raw || typeof raw !== 'object') return null;
+     const obj = raw as {
+@@ -1470,6 +1496,10 @@ async function startServer() {
+       keys?: { p256dh?: unknown; auth?: unknown };
+     };
+     const endpoint = typeof obj.endpoint === 'string' ? obj.endpoint.trim() : '';
++    if (isNativeFcmEndpoint(endpoint)) {
++      if (!NATIVE_FCM_TOKEN_RE.test(endpoint.slice(NATIVE_FCM_PREFIX.length))) return null;
++      return { endpoint, expirationTime: null, keys: { p256dh: 'native-fcm', auth: 'native-fcm' } };
++    }
+     const p256dh = typeof obj.keys?.p256dh === 'string' ? obj.keys.p256dh.trim() : '';
+     const auth = typeof obj.keys?.auth === 'string' ? obj.keys.auth.trim() : '';
+     if (!isAllowedPushEndpoint(endpoint)) return null;
+@@ -2096,10 +2126,26 @@ async function startServer() {
+ 
+           const delaySec = Math.round((now - rem.triggerAtMs) / 1000);
+           try {
+-            const sendRes = await webpush.sendNotification(sub, payload, {
+-              TTL: 3600,
+-              urgency: 'high',
+-            });
++            const sendRes = isNativeFcmEndpoint(endpoint)
++              ? await sendNativeFcm(
++                  endpoint,
++                  {
++                    type: 'reminder',
++                    title: rem.title,
++                    body: rem.body,
++                    tag: rem.tag,
++                    silent: String(rem.silent),
++                    taskId: rem.taskId,
++                    reminderId: rem.reminderId,
++                    triggerAtMs: String(rem.triggerAtMs),
++                    category: rem.category,
++                  },
++                  3600 * 1000
++                )
++              : await webpush.sendNotification(sub, payload, {
++                  TTL: 3600,
++                  urgency: 'high',
++                });
+             sentCount += 1;
+             appendServerPushLog({
+               level: 'info',
+@@ -2203,6 +2249,17 @@ async function startServer() {
+       return;
+     }
+     const verifiedUid = await verifyFirebaseIdTokenFromReq(req);
++    if (isNativeFcmEndpoint(validated.endpoint)) {
++      if (!verifiedUid) {
++        res.status(401).json({ error: 'Sign in to buh. Cloud to register this device for reminders.' });
++        return;
++      }
++      const existingOwner = pushSubscriptionOwners.get(validated.endpoint);
++      if (existingOwner && existingOwner !== verifiedUid) {
++        // Token still bound to another account (device re-signed into a different account): start clean.
++        scheduledPushReminders.delete(validated.endpoint);
++      }
++    }
+     const wasNew = !pushSubscriptions.has(validated.endpoint);
+     upsertSubscription(validated, verifiedUid);
+     await flushPersistPushState();
+@@ -2748,10 +2805,22 @@ async function startServer() {
+     });
+ 
+     try {
+-      const sendRes = await webpush.sendNotification(validated, payload, {
+-        TTL: 300,
+-        urgency: 'high',
+-      });
++      const sendRes = isNativeFcmEndpoint(validated.endpoint)
++        ? await sendNativeFcm(
++            validated.endpoint,
++            {
++              type: 'test',
++              title,
++              body: messageBody,
++              tag: 'buh-push-test',
++              silent: String(Boolean(body.silent)),
++            },
++            300 * 1000
++          )
++        : await webpush.sendNotification(validated, payload, {
++            TTL: 300,
++            urgency: 'high',
++          });
+       appendServerPushLog({
+         level: 'info',
+         event: 'server_send_test',

@@ -40,6 +40,15 @@
             android:name=".notify.ReminderReceiver"
             android:exported="false" />
 
+        <!-- Reminders pushed by the buh. server (scheduled on another device) while buh. is closed. -->
+        <service
+            android:name=".notify.BuhMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".notify.RescheduleReceiver"
             android:exported="true">

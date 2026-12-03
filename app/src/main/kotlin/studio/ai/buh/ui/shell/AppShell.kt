@@ -225,7 +225,7 @@ private fun RailItem(tab: Tab, active: Boolean, onClick: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (tab.iconLarge) {
-            Icon(Lucide.CircleHelpRail, tab.label, Modifier.size(26.dp), tint = fg)
+            Icon(studio.ai.buh.ui.icons.BuhMark, tab.label, Modifier.size(24.dp), tint = c.text900)
         } else {
             Icon(tab.icon, tab.label, Modifier.size(19.dp), tint = fg)
             Text(tab.label, style = bodyStyle(10f, fg, FontWeight.Medium, Leading.TIGHT), maxLines = 1)
@@ -243,7 +243,7 @@ private fun BottomItem(tab: Tab, active: Boolean, modifier: Modifier, onClick: (
         verticalArrangement = Arrangement.Center,
     ) {
         if (tab.iconLarge) {
-            Icon(Lucide.CircleHelpBar, tab.label, Modifier.size(30.dp), tint = fg)
+            Icon(studio.ai.buh.ui.icons.BuhMark, tab.label, Modifier.size(26.dp), tint = c.text900)
         } else {
             Icon(tab.icon, tab.label, Modifier.size(22.dp), tint = fg)
             Text(tab.label, style = bodyStyle(11f, fg, FontWeight.Medium, Leading.NONE), maxLines = 1, modifier = Modifier.padding(top = 4.dp))

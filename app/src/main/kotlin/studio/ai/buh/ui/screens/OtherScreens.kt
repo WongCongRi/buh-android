@@ -630,6 +630,14 @@ private fun NotificationsSection(state: UiState, vm: BuhViewModel) {
                 }
             }
             Hairline()
+            val cloudOn = state.cloud.signedIn && state.cloud.emailVerified
+            SettingRow(
+                "Reminders from other devices",
+                remember(state.systemStatusVersion, cloudOn, state.cloud.lastSyncedAt) {
+                    studio.ai.buh.notify.pushStatusLabel(context, cloudOn)
+                },
+            ) {}
+            Hairline()
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Android system settings setup", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
                 Text(

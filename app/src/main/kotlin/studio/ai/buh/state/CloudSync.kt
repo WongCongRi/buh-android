@@ -151,6 +151,8 @@ class CloudSync(
                 it.copy(signedIn = true, email = u.email ?: u.displayName ?: "Google Account", emailVerified = u.isEmailVerified, signingIn = false)
             }
         }
+        // Reminders scheduled on other devices reach this phone through the buh. server (native FCM).
+        if (u != null && u.isEmailVerified) studio.ai.buh.notify.Push.registerSoon(app)
         evaluateSubscription()
     }
 
@@ -210,6 +212,7 @@ class CloudSync(
     fun signOut() {
         if (!configured) return
         teardown()
+        studio.ai.buh.notify.Push.unregister(app)
         auth.signOut()
         scope.launch { runCatching { CredentialManager.create(app).clearCredentialState(ClearCredentialStateRequest()) } }
     }
