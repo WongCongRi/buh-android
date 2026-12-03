@@ -125,7 +125,21 @@ data class UiState(
     val online: Boolean = true,
     /** The toast offers Undo (deleted/cleared Lookup chats). */
     val toastUndo: Boolean = false,
-)
+) {
+    /**
+     * App.tsx visibleTasks: tasks minus completed ones older than the completed-history limit. Lists,
+     * search and Lookup use this; edits and lookups by id use [tasks]. Computed once per state.
+     */
+    private val history by lazy {
+        studio.ai.buh.logic.CompletedHistory.filter(
+            tasks, settings.completedTaskHistoryYears, settings.completedTaskHistoryMonths,
+            runCatching { java.time.LocalDate.parse(todayKey) }.getOrElse { java.time.LocalDate.now() },
+            java.time.ZoneId.systemDefault(),
+        )
+    }
+    val visibleTasks: List<TaskItem> get() = history.visible
+    val hiddenCompletedCount: Int get() = history.hiddenCount
+}
 
 enum class GoogleItemKind { Task, Event }
 
@@ -738,6 +752,11 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setNlpQuickParse(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(nlpQuickParse = on)) }
 
+    /** Settings → Completed tasks history (0 years + 0 months = show all). */
+    fun setCompletedHistory(years: Int, months: Int) = _state.update {
+        it.copy(settings = it.settings.copy(completedTaskHistoryYears = years.coerceIn(0, 10), completedTaskHistoryMonths = months.coerceIn(0, 11)))
+    }
+
     // ---- Launcher shortcuts (?shortcut=new-task|new-note|new-event) ----------------------
 
     fun handleShortcut(id: String?) {
@@ -1036,7 +1055,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             LookupEntry(
                 id = "qc-offline-${System.currentTimeMillis()}",
                 prompt = query,
-                answer = Lookup.offlineAnswer(query, s.tasks, s.events, s.notes),
+                answer = Lookup.offlineAnswer(query, s.visibleTasks, s.events, s.notes),
                 timestamp = "${clockNow()} · Offline",
                 usedAgenda = true,
             ),
@@ -1054,7 +1073,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { it.copy(lookupLoading = true) }
-        val agenda = if (s0.lookupIncludeAgenda) Lookup.agendaContext(s0.tasks, s0.events, s0.todayKey) else null
+        val agenda = if (s0.lookupIncludeAgenda) Lookup.agendaContext(s0.visibleTasks, s0.events, s0.todayKey) else null
         val body = Lookup.requestBody(query, s0.lookupEntries, agenda)
         viewModelScope.launch {
             try {

@@ -91,21 +91,25 @@ import studio.ai.buh.ui.theme.bodyStyle
 fun LookupScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
     val entries = state.lookupEntries
     val active = entries.firstOrNull { it.id == state.lookupSelectedId } ?: entries.lastOrNull()
-    val suggestions = remember(state.tasks, state.events, state.notes, state.settings.timeFormat, state.todayKey) {
-        Lookup.suggestions(state.tasks, state.events, state.notes, state.settings.timeFormat ?: studio.ai.buh.model.TimeFormat.H24, state.todayKey)
+    val suggestions = remember(state.visibleTasks, state.events, state.notes, state.settings.timeFormat, state.todayKey) {
+        Lookup.suggestions(state.visibleTasks, state.events, state.notes, state.settings.timeFormat ?: studio.ai.buh.model.TimeFormat.H24, state.todayKey)
     }
     var lightbox by remember { mutableStateOf<LookupMedia?>(null) }
     val failed = remember { mutableStateMapOf<String, Boolean>() }
 
     if (inner) {
         val gap = if (state.settings.hingeAwareSplit) 20.dp else 12.dp
-        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Header(state, vm)
-                Feed(state, vm, suggestions, compact = false, active = active, failed = failed, onImage = { lightbox = it }, modifier = Modifier.weight(1f))
-                Composer(state, vm)
-            }
-            SourcesPane(state, vm, active, suggestions, failed, onImage = { lightbox = it }, modifier = Modifier.weight(1f).fillMaxHeight())
+        studio.ai.buh.ui.shell.HingeSplitRow(
+            state.settings.hingeAwareSplit, gap, Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
+            left = {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Header(state, vm)
+                    Feed(state, vm, suggestions, compact = false, active = active, failed = failed, onImage = { lightbox = it }, modifier = Modifier.weight(1f))
+                    Composer(state, vm)
+                }
+            },
+        ) {
+            SourcesPane(state, vm, active, suggestions, failed, onImage = { lightbox = it }, modifier = Modifier.fillMaxSize())
         }
     } else {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

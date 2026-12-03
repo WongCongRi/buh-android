@@ -126,6 +126,8 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                         Toggle(state.settings.nlpQuickParse) { vm.setNlpQuickParse(it) }
                     }
                     Hairline()
+                    CompletedHistoryRow(state, vm)
+                    Hairline()
                     SettingRow("Theme mode", if (state.isDark) "Dark evening comfort" else "Light daylight clarity") {
                         Chip(if (state.isDark) "Dark" else "Light", ChipTone.Subtle, { vm.setDark(!state.isDark) }, size = 13f,
                             padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
@@ -171,12 +173,11 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
         Text("Settings", style = headingStyle(Buh.shapes.headingSize, c.text900), modifier = Modifier.padding(bottom = 10.dp))
         if (inner) {
             // Web two-column split: left = capture + appearance, right = notifications + sync.
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { appearance() }
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
+            studio.ai.buh.ui.shell.HingeSplitRow(
+                state.settings.hingeAwareSplit, if (state.settings.hingeAwareSplit) 20.dp else 14.dp, Modifier.weight(1f).fillMaxWidth(),
+                left = { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { appearance() } },
+            ) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     notifications()
                 }
             }
@@ -185,6 +186,52 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                 appearance()
                 notifications()
             }
+        }
+    }
+}
+
+/**
+ * SettingsScreen.tsx → Completed tasks history: presets (1m 3m 6m 1y All) plus year / month steppers in
+ * place of the web's two selects. Older completed tasks are hidden from lists, search and Lookup.
+ */
+@Composable
+private fun CompletedHistoryRow(state: UiState, vm: BuhViewModel) {
+    val c = Buh.colors
+    val years = maxOf(0, state.settings.completedTaskHistoryYears ?: 0)
+    val months = maxOf(0, state.settings.completedTaskHistoryMonths ?: 0)
+    val since = if (years == 0 && months == 0) "Showing all completed tasks" else {
+        val today = runCatching { java.time.LocalDate.parse(state.todayKey) }.getOrElse { java.time.LocalDate.now() }
+        val d = studio.ai.buh.logic.CompletedHistory.cutoffDate(years, months, today)
+        "Showing completed tasks since %02d/%02d/%04d".format(d.dayOfMonth, d.monthValue, d.year)
+    }
+    val label = since + (if (state.hiddenCompletedCount > 0) " · ${state.hiddenCompletedCount} older hidden" else "")
+    val pad = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
+            Text("Completed tasks history", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
+            Text(label, style = bodyStyle(12.5f, c.text500, leading = Leading.TIGHT, tabular = true))
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            for ((text, y, m) in listOf(Triple("1m", 0, 1), Triple("3m", 0, 3), Triple("6m", 0, 6), Triple("1y", 1, 0), Triple("All", 0, 0))) {
+                Chip(text, if (years == y && months == m) ChipTone.Accent else ChipTone.Subtle, { vm.setCompletedHistory(y, m) }, size = 12.5f, padding = pad)
+            }
+            Spacer(Modifier.width(6.dp))
+            Stepper("${years}y", "years", years > 0, years < 10, { vm.setCompletedHistory(years - 1, months) }) { vm.setCompletedHistory(years + 1, months) }
+            Stepper("${months}m", "months", months > 0, months < 11, { vm.setCompletedHistory(years, months - 1) }) { vm.setCompletedHistory(years, months + 1) }
+        }
+    }
+}
+
+@Composable
+private fun Stepper(value: String, unit: String, canDown: Boolean, canUp: Boolean, onDown: () -> Unit, onUp: () -> Unit) {
+    val c = Buh.colors
+    Row(Modifier.clip(Buh.shapes.button).background(c.subtle), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(28.dp).plainClickable(enabled = canDown, onClick = onDown), contentAlignment = Alignment.Center) {
+            Icon(Lucide.Minus, "Fewer $unit", Modifier.size(13.dp), tint = if (canDown) c.text600 else c.text300)
+        }
+        Text(value, style = bodyStyle(12.5f, c.text900, FontWeight.Medium, Leading.TIGHT, tabular = true))
+        Box(Modifier.size(28.dp).plainClickable(enabled = canUp, onClick = onUp), contentAlignment = Alignment.Center) {
+            Icon(Lucide.Plus, "More $unit", Modifier.size(13.dp), tint = if (canUp) c.text600 else c.text300)
         }
     }
 }
@@ -245,7 +292,31 @@ private fun SyncSection(state: UiState, vm: BuhViewModel) {
                 }
                 cloud.error?.let { Text(it, style = bodyStyle(12.5f, c.danger, leading = Leading.SNUG)) }
             }
+            Hairline()
+            TickTickExportRow(state)
         }
+    }
+}
+
+/** SettingsScreen.tsx → "TickTick CSV export": saved through Android's file picker (web: a download). */
+@Composable
+private fun TickTickExportRow(state: UiState) {
+    val context = LocalContext.current
+    val tasks = state.visibleTasks
+    var result by remember { mutableStateOf<String?>(null) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        result = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(studio.ai.buh.logic.TickTickCsv.build(tasks).toByteArray(Charsets.UTF_8)) }
+                ?: error("couldn't open the file")
+            "Saved ${tasks.size} tasks"
+        }.getOrElse { "Couldn't save: ${it.message}" }
+    }
+    SettingRow("TickTick CSV export", result ?: "Backup format (${tasks.size} tasks)") {
+        Chip("Export", ChipTone.AccentSoft, { save.launch(studio.ai.buh.logic.TickTickCsv.FILE_NAME) }, size = 13f,
+            padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
     }
 }
 

@@ -80,7 +80,7 @@ fun TasksScreen(state: UiState, inner: Boolean, today: LocalDate, actions: TaskA
     val timeFormat = state.settings.timeFormat ?: studio.ai.buh.model.TimeFormat.H24
 
     val filtered = sortWithCompletionHold(
-        state.tasks.filter { t ->
+        state.visibleTasks.filter { t ->
             if (listFilter != null && t.category != listFilter) return@filter false
             when (filter) {
                 TaskFilter.Today -> !t.isInbox && t.dateKey == state.todayKey
@@ -114,9 +114,11 @@ fun TasksScreen(state: UiState, inner: Boolean, today: LocalDate, actions: TaskA
 
     if (inner) {
         val gap = if (state.settings.hingeAwareSplit) 20.dp else 12.dp
-        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            Box(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { list() }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+        studio.ai.buh.ui.shell.HingeSplitRow(
+            state.settings.hingeAwareSplit, gap, Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
+            left = { Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { list() } },
+        ) {
+            Box(Modifier.fillMaxSize()) {
                 if (selectedTask != null) {
                     TaskDetailPane(
                         task = selectedTask,

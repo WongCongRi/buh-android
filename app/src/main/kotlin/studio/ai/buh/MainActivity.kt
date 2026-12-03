@@ -16,11 +16,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import kotlinx.coroutines.flow.map
 import studio.ai.buh.notify.Notifications
 import studio.ai.buh.state.BuhViewModel
 import studio.ai.buh.ui.shell.AppShell
+import studio.ai.buh.ui.shell.Hinge
+import studio.ai.buh.ui.shell.LocalHinge
 import studio.ai.buh.ui.theme.BuhTheme
 
 class MainActivity : ComponentActivity() {
@@ -63,8 +70,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            // Vertical hinge of the unfolded inner screen (androidx.window), for hinge-aware two-pane splits.
+            val hinge by remember {
+                WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).map { info ->
+                    info.displayFeatures.filterIsInstance<FoldingFeature>()
+                        .firstOrNull { it.orientation == FoldingFeature.Orientation.VERTICAL }
+                        ?.let { Hinge(it.bounds.left.toFloat(), it.bounds.right.toFloat()) }
+                }
+            }.collectAsStateWithLifecycle(initialValue = null)
             BuhTheme(state.decisions.visualStyle, state.isDark, state.decisions.accentColor) {
-                AppShell(state, vm, onExit = { finish() })
+                CompositionLocalProvider(LocalHinge provides hinge) {
+                    AppShell(state, vm, onExit = { finish() })
+                }
             }
         }
     }

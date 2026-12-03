@@ -351,7 +351,7 @@ private fun search(state: UiState, raw: String): List<SearchHit> {
     val q = raw.trim()
     if (q.isEmpty()) return emptyList()
     fun has(s: String) = s.contains(q, ignoreCase = true)
-    val tasks = state.tasks.mapNotNull { t ->
+    val tasks = state.visibleTasks.mapNotNull { t ->
         val sub = t.subtasks.firstOrNull { has(it.title) }
         when {
             has(t.title) -> SearchHit.TaskHit(t, t.notes.takeIf { it.isNotBlank() })

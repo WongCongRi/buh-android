@@ -110,8 +110,8 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
     val inboxHome = state.decisions.defaultHome == DefaultHome.Inbox
     val celebrating = rememberCelebratingIds(state.tasks)
 
-    val dayTasks = state.tasks.filter { !it.isInbox && it.dateKey == selectedKey }
-    val inboxTasks = state.tasks.filter { it.isInbox }
+    val dayTasks = state.visibleTasks.filter { !it.isInbox && it.dateKey == selectedKey }
+    val inboxTasks = state.visibleTasks.filter { it.isInbox }
     val dayEvents = state.events
         .filter { Recurrence.eventOccursOnDate(it, selectedKey, today) }
         .map { Recurrence.materializeEventForDate(it, selectedKey, today) }
@@ -121,7 +121,7 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
         val concreteIds = dayTasks.map { it.id }.toSet()
         val concreteSeries = dayTasks.filter { it.recurrenceSeriesId != null || it.recurrence != null }
             .map { it.recurrenceSeriesId ?: it.id }.toSet()
-        state.tasks.filter { t ->
+        state.visibleTasks.filter { t ->
             val rule = t.recurrence
             !t.completed && !t.isInbox && t.dateKey.isNotEmpty() && rule != null &&
                 t.dateKey < selectedKey && t.id !in concreteIds &&
@@ -194,15 +194,19 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
         val gap = if (state.settings.hingeAwareSplit) 24.dp else 16.dp
         Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             greeting()
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    calendar()
-                    schedule()
-                }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+            studio.ai.buh.ui.shell.HingeSplitRow(
+                state.settings.hingeAwareSplit, gap, Modifier.weight(1f).fillMaxWidth(),
+                left = {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        calendar()
+                        schedule()
+                    }
+                },
+            ) {
+                Box(Modifier.fillMaxSize()) {
                     if (selectedTask != null) {
                         TaskDetailPane(
                             task = selectedTask,
@@ -278,7 +282,7 @@ private fun indicatorsFor(keys: Collection<String>, state: UiState, today: Local
     val keySet = keys.toSet()
     val hasTask = mutableSetOf<String>()
     val recurring = mutableListOf<TaskItem>()
-    for (t in state.tasks) {
+    for (t in state.visibleTasks) {
         if (t.isInbox || t.dateKey.isEmpty()) continue
         if (t.dateKey in keySet) hasTask.add(t.dateKey)
         if (!t.completed && t.recurrence != null) recurring.add(t)
@@ -582,7 +586,7 @@ private fun MonthYearPicker(
 ) {
     val c = Buh.colors
     val prefix = "$viewYear-"
-    val taskMonths = state.tasks.filter { !it.isInbox && it.dateKey.startsWith(prefix) }
+    val taskMonths = state.visibleTasks.filter { !it.isInbox && it.dateKey.startsWith(prefix) }
         .mapNotNull { it.dateKey.substring(5, 7).toIntOrNull() }.toSet()
     val eventMonths = state.events.flatMap { listOfNotNull(it.dateKey, it.endDateKey) }
         .filter { it.startsWith(prefix) }.mapNotNull { it.substring(5, 7).toIntOrNull() }.toSet()

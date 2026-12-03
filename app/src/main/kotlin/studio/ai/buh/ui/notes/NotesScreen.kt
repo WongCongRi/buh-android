@@ -106,11 +106,15 @@ fun NotesScreen(state: UiState, inner: Boolean, actions: NoteActions) {
 
     if (inner) {
         val gap = if (state.settings.hingeAwareSplit) 20.dp else 12.dp
-        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            Box(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                NoteList(state, folders, actions)
-            }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+        studio.ai.buh.ui.shell.HingeSplitRow(
+            state.settings.hingeAwareSplit, gap, Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
+            left = {
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    NoteList(state, folders, actions)
+                }
+            },
+        ) {
+            Box(Modifier.fillMaxSize()) {
                 NoteEditor(active, folders, showBack = state.noteReturnScreen != null, focusTitle = active != null && state.focusTitleNoteId == active.id, actions = actions)
             }
         }

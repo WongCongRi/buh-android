@@ -103,8 +103,14 @@ devices" shows the status. **Test** asks the server to push to this phone. Tap t
 this phone's last registration result, the last push it received, the server's upcoming reminders for
 your account, and the server's push events.
 
-**Not ported yet:**
-- Parts of Settings (completed-task history, TickTick export).
+**Completed-task history & TickTick export (added):** Settings → Capture & Display → "Completed tasks
+history" hides completed tasks older than the chosen limit (1m / 3m / 6m / 1y / All, or any years +
+months) from lists, search and Lookup, like the web app. The setting syncs. Settings → Sync & Backup →
+"TickTick CSV export" saves `buh-ticktick-export.csv` in the web's format.
+
+**Hinge-aligned split (added):** when unfolded with "Hinge-aware split" on, two-pane screens (Overview,
+Tasks, Notes, Lookup, Settings) put the gap on the physical hinge (`androidx.window` FoldingFeature), so
+no pane content sits across the fold. With it off, the panes are equal.
 
 ## Building locally (optional)
 
