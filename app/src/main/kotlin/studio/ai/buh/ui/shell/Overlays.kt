@@ -441,14 +441,27 @@ private fun SearchRow(hit: SearchHit, state: UiState, onClick: () -> Unit) {
 
 /** Toast: stone-900/95, 12dp radius; 70dp above the bottom on Cover, 16dp on Inner. */
 @Composable
-fun ToastHost(message: String?, bottomOffset: Dp) {
+fun ToastHost(message: String?, bottomOffset: Dp, onUndo: (() -> Unit)? = null) {
     val c = Buh.colors
     var last by remember { mutableStateOf(message) }
     if (message != null) last = message
-    Box(Modifier.fillMaxSize().padding(bottom = bottomOffset), contentAlignment = Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = bottomOffset), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(message != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
-            Box(Modifier.clip(RoundedCornerShape(12.dp)).background(c.toastBg).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(last ?: "", style = bodyStyle(13.5f, Color.White, FontWeight.Medium))
+            Row(
+                Modifier.clip(RoundedCornerShape(12.dp)).background(c.toastBg).padding(start = 14.dp, end = if (onUndo != null) 6.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    last ?: "", style = bodyStyle(13.5f, Color.White, FontWeight.Medium), maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(vertical = 10.dp),
+                )
+                if (onUndo != null) {
+                    Text(
+                        "Undo", style = bodyStyle(13.5f, c.accent, FontWeight.SemiBold),
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).plainClickable(onClick = onUndo).padding(horizontal = 10.dp, vertical = 10.dp),
+                    )
+                }
             }
         }
     }

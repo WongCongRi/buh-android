@@ -19,6 +19,7 @@ jobs:
       BUH_KEY_ALIAS: ${{ secrets.BUH_KEY_ALIAS }}
       BUH_KEY_PASSWORD: ${{ secrets.BUH_KEY_PASSWORD }}
       GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+      BUH_SERVER_URL: ${{ vars.BUH_SERVER_URL }}
     steps:
       - uses: actions/checkout@v5
 

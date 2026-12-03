@@ -32,6 +32,8 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.json.Json
 import studio.ai.buh.BuildConfig
 import studio.ai.buh.logic.CloudModel
+import studio.ai.buh.logic.Lookup
+import studio.ai.buh.model.LookupEntry
 import studio.ai.buh.logic.TaskMerge
 import studio.ai.buh.logic.TimeFormats
 import studio.ai.buh.model.CalendarEvent
@@ -110,6 +112,13 @@ class CloudSync(
     private var pendingPrefsPayload: CloudModel.WorkspacePrefs? = null
     private var pendingNotePrefs: Job? = null
 
+    // Lookup history (users/{uid}/lookupEntries, last 30, ordered by orderMs).
+    private var hydratedLookup = false
+    private var lookupFp = HashMap<String, String>()
+    private val pendingLookup = HashMap<String, Job>()
+    private val pendingLookupSnap = HashMap<String, LookupEntry>()
+    private val uploadingLookup = HashSet<String>()
+
     // ---- lifecycle -----------------------------------------------------------------------------
 
     fun start() {
@@ -130,6 +139,7 @@ class CloudSync(
         if (hydratedNotes) diffNotes(uid, s.notes, s.noteFolders)
         if (hydratedPrefs) diffPrefs(uid, workspaceOf(s))
         if (hydratedNotePrefs) diffNotePrefs(uid, s.noteFolders, s.collapsedFolders)
+        if (hydratedLookup) diffLookups(uid, s.lookupEntries)
     }
 
     private fun onAuthChanged(u: FirebaseUser?) {
@@ -156,7 +166,9 @@ class CloudSync(
     private fun teardown() {
         listeners.forEach { it.remove() }
         listeners.clear()
-        (pendingTask.values + pendingEvent.values + pendingNote.values).forEach { it.cancel() }
+        (pendingTask.values + pendingEvent.values + pendingNote.values + pendingLookup.values).forEach { it.cancel() }
+        pendingLookup.clear(); pendingLookupSnap.clear(); uploadingLookup.clear()
+        hydratedLookup = false; lookupFp = HashMap()
         pendingTask.clear(); pendingTaskSnap.clear()
         pendingEvent.clear(); pendingEventSnap.clear()
         pendingNote.clear(); pendingNoteSnap.clear()
@@ -250,6 +262,49 @@ class CloudSync(
                 if (err != null) return@addSnapshotListener onError(err)
                 if (snap != null) onEvents(uid, snap)
             }
+            listeners += userDoc(uid).collection("lookupEntries").whereEqualTo("ownerId", uid).addSnapshotListener { snap, err ->
+                if (activeUid != uid) return@addSnapshotListener
+                if (err != null) return@addSnapshotListener onError(err)
+                if (snap != null) onLookup(uid, snap)
+            }
+        }
+    }
+
+    /** Lookup history: cloud wins except entries with a pending local save (QuickCheck cloud hydration). */
+    private fun onLookup(uid: String, snap: QuerySnapshot) {
+        val cloud = snap.documents
+            .mapNotNull { d -> Lookup.fromCloud(d.data.orEmpty(), d.id, timestampMs(d, "createdAt", "updatedAt").takeIf { it > 0 }) }
+            .sortedBy { it.second }
+            .map { it.first }
+            .takeLast(Lookup.MAX_ENTRIES)
+        val cloudIds = cloud.map { it.id }.toSet()
+        markSynced()
+
+        if (!hydratedLookup) {
+            hydratedLookup = true
+            val localOnly = state.value.lookupEntries.filter { it.id !in cloudIds }
+            for (e in localOnly) {
+                uploadingLookup += e.id
+                lookupFp[e.id] = Lookup.fingerprint(e)
+                scope.launch {
+                    runCatching { upsertLookup(uid, e) }.onFailure(::onError)
+                    uploadingLookup -= e.id
+                }
+            }
+        }
+        val next = HashMap<String, String>()
+        for (e in cloud) next[e.id] = Lookup.fingerprint(e)
+        for (id in uploadingLookup) lookupFp[id]?.let { next[id] = it }
+        for (id in pendingLookup.keys) lookupFp[id]?.let { next[id] = it }
+        lookupFp = next
+
+        state.update { s ->
+            val prevById = s.lookupEntries.associateBy { it.id }
+            val mergedCloud = cloud.map { ce -> if (ce.id in pendingLookup && prevById.containsKey(ce.id)) prevById.getValue(ce.id) else ce }
+            val localExtra = s.lookupEntries.filter { it.id !in cloudIds && (it.id in pendingLookup || it.id in uploadingLookup) }
+            val merged = (mergedCloud + localExtra).sortedBy { Lookup.orderMsFromId(it.id) }.takeLast(Lookup.MAX_ENTRIES)
+            val selected = s.lookupSelectedId?.takeIf { id -> merged.any { it.id == id } }
+            s.copy(lookupEntries = merged, lookupSelectedId = selected)
         }
     }
 
@@ -706,6 +761,48 @@ class CloudSync(
         }
     }
 
+    private fun diffLookups(uid: String, entries: List<LookupEntry>) {
+        val currentIds = HashSet<String>()
+        for (e in entries) {
+            currentIds += e.id
+            val fp = Lookup.fingerprint(e)
+            if (lookupFp[e.id] == fp) continue
+            lookupFp[e.id] = fp
+            pendingLookup.remove(e.id)?.cancel()
+            pendingLookupSnap[e.id] = e
+            pendingLookup[e.id] = scope.launch {
+                delay(400)
+                writeLookup(uid, e)
+            }
+        }
+        for (prevId in lookupFp.keys.toList()) {
+            if (prevId in currentIds) continue
+            lookupFp.remove(prevId)
+            pendingLookup.remove(prevId)?.cancel()
+            pendingLookupSnap.remove(prevId)
+            scope.launch {
+                runCatching { deleteDoc(userDoc(uid).collection("lookupEntries").document(CloudModel.sanitizeCloudId(prevId, "qc"))) }
+                    .onSuccess { markSynced() }.onFailure(::onError)
+            }
+        }
+    }
+
+    private suspend fun writeLookup(uid: String, e: LookupEntry) {
+        pendingLookup.remove(e.id)
+        pendingLookupSnap.remove(e.id)
+        if (activeUid != uid || !online) {
+            lookupFp.remove(e.id)
+            return
+        }
+        try {
+            upsertLookup(uid, e)
+            markSynced()
+        } catch (ex: Exception) {
+            lookupFp.remove(e.id)
+            onError(ex)
+        }
+    }
+
     /** Flush-on-hide: send every debounced write now (requirement 4.4). */
     fun flush() {
         val uid = activeUid ?: return
@@ -726,6 +823,11 @@ class CloudSync(
             job.cancel()
             val snap = pendingNoteSnap[id] ?: continue
             scope.launch { writeNote(uid, snap, fallback) }
+        }
+        for ((id, job) in pendingLookup.toMap()) {
+            job.cancel()
+            val snap = pendingLookupSnap[id] ?: continue
+            scope.launch { writeLookup(uid, snap) }
         }
         pendingPrefs?.let { job ->
             job.cancel()
@@ -796,6 +898,18 @@ class CloudSync(
         )
         p["sortOrder"]?.let { patch["sortOrder"] = it }
         upsert(userDoc(uid).collection("notes").document(p["id"] as String), p, patch)
+    }
+
+    private suspend fun upsertLookup(uid: String, e: LookupEntry) {
+        val p = Lookup.payload(e, uid)
+        val patch = mapOf(
+            "prompt" to p["prompt"], "answer" to p["answer"], "sources" to p["sources"], "media" to p["media"],
+            "webSearchQueries" to p["webSearchQueries"], "timestamp" to p["timestamp"], "usedAgenda" to p["usedAgenda"],
+            "savedTask" to orDelete(p, "savedTask"), "savedTaskId" to orDelete(p, "savedTaskId"),
+            "savedNote" to orDelete(p, "savedNote"), "savedNoteId" to orDelete(p, "savedNoteId"),
+            "orderMs" to p["orderMs"],
+        )
+        upsert(userDoc(uid).collection("lookupEntries").document(p["id"] as String), p, patch)
     }
 
     private suspend fun saveWorkspace(uid: String, prefs: CloudModel.WorkspacePrefs) {

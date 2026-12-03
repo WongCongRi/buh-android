@@ -94,6 +94,21 @@ object Lucide {
         listOf("M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", "M10 11v6", "M14 11v6"),
     )
     val X = build("X", listOf("M18 6 6 18", "m6 6 12 12"))
+    val ExternalLink = build("ExternalLink", listOf("M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"))
+    val Send = build(
+        "Send",
+        listOf("M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z", "m21.854 2.147-10.94 10.939"),
+    )
+    val Loader2 = build("Loader2", listOf("M21 12a9 9 0 1 1-6.219-8.56"))
+    val ImageIcon = build("Image", listOf(rect(3f, 3f, 18f, 18f, 2f), circle(9f, 9f, 2f), "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"))
+    val Film = build("Film", listOf(rect(3f, 3f, 18f, 18f, 2f), "M7 3v18", "M3 7.5h4", "M3 12h18", "M3 16.5h4", "M17 3v18", "M17 7.5h4", "M17 16.5h4"))
+    val Play = build("Play", listOf("M6 3 20 12 6 21 6 3z"))
+    val SquareCheck = build("SquareCheck", listOf(rect(3f, 3f, 18f, 18f, 2f), "m9 12 2 2 4-4"))
+    val WifiOff = build(
+        "WifiOff",
+        listOf("M12 20h.01", "M8.5 16.429a5 5 0 0 1 7 0", "M5 12.859a10 10 0 0 1 5.17-2.69", "M19 12.859a10 10 0 0 0-2.007-1.523", "M2 8.82a15 15 0 0 1 4.177-2.643", "M22 8.82a15 15 0 0 0-11.288-3.764", "m2 2 20 20"),
+    )
+    val CircleAlert = build("CircleAlert", listOf(circle(12f, 12f, 10f), "M12 8v4", "M12 16h.01"))
     val GripVertical = build(
         "GripVertical",
         listOf(circle(9f, 12f, 1f), circle(9f, 5f, 1f), circle(9f, 19f, 1f), circle(15f, 12f, 1f), circle(15f, 5f, 1f), circle(15f, 19f, 1f)),

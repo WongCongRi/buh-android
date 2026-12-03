@@ -84,19 +84,6 @@ private fun NotPortedYet(title: String, body: String) {
     }
 }
 
-/** Lookup (QuickCheckScreen.tsx) — AI web lookup via the existing server; milestone 5. */
-@Composable
-fun LookupScreen(inner: Boolean) {
-    val c = Buh.colors
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(Lucide.CircleHelp, null, Modifier.size(28.dp), tint = c.text600)
-        NotPortedYet(
-            "Lookup isn't ported yet",
-            "Live web answers with sources call the buh. server's /api/agent/check. This screen is scheduled after sync and reminders.",
-        )
-    }
-}
-
 @Composable
 private fun SettingRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
     val c = Buh.colors

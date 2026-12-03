@@ -1,0 +1,171 @@
+package studio.ai.buh.ui.lookup
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import studio.ai.buh.logic.LookupMarkdown
+import studio.ai.buh.logic.LookupMarkdown.Block
+import studio.ai.buh.logic.LookupMarkdown.Inline
+import studio.ai.buh.ui.components.Hairline
+import studio.ai.buh.ui.theme.Buh
+import studio.ai.buh.ui.theme.BuhColors
+import studio.ai.buh.ui.theme.BuhFonts
+import studio.ai.buh.ui.theme.Leading
+import studio.ai.buh.ui.theme.bodyStyle
+
+/** LookupMarkdown.tsx: renders a Lookup answer (14.5sp, relaxed leading, accent bullets and links). */
+@Composable
+fun LookupMarkdownView(content: String, modifier: Modifier = Modifier) {
+    val c = Buh.colors
+    val blocks = remember(content) { LookupMarkdown.parse(content) }
+    val body = bodyStyle(14.5f, c.text700, leading = Leading.RELAXED)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (block in blocks) {
+            when (block) {
+                is Block.Heading -> {
+                    val (size, weight) = when (block.level) {
+                        1 -> 17f to FontWeight.Bold
+                        2 -> 16f to FontWeight.SemiBold
+                        3 -> 15f to FontWeight.SemiBold
+                        else -> 14.5f to FontWeight.SemiBold
+                    }
+                    Text(inlineText(block.text, c), style = bodyStyle(size, c.text900, weight, Leading.SNUG))
+                }
+                Block.Rule -> Hairline(Modifier.padding(vertical = 4.dp))
+                is Block.Code -> Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.subtle).border(1.dp, c.divider, RoundedCornerShape(8.dp)),
+                ) {
+                    if (block.lang.isNotEmpty()) {
+                        Text(
+                            block.lang.uppercase(), style = bodyStyle(11f, c.text500, family = BuhFonts.mono),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                        Hairline()
+                    }
+                    Text(
+                        block.code, style = bodyStyle(12.5f, c.text900, leading = Leading.RELAXED, family = BuhFonts.mono), softWrap = false,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+                is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(2.dp).fillMaxHeight().background(c.accent))
+                    Column(Modifier.padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (line in block.lines) Text(inlineText(line, c), style = body.copy(color = c.text600, fontStyle = FontStyle.Italic))
+                    }
+                }
+                is Block.Table -> MarkdownTable(block)
+                is Block.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (item in block.items) {
+                        Row(Modifier.padding(start = (2 + item.indent * 16).dp)) {
+                            val dot = Modifier.padding(top = 9.dp).size(6.dp).clip(CircleShape)
+                            Box(if (item.indent > 0) dot.border(1.dp, c.accent, CircleShape) else dot.background(c.accent))
+                            Text(inlineText(item.text, c), style = body, modifier = Modifier.padding(start = 10.dp).weight(1f))
+                        }
+                    }
+                }
+                is Block.Numbered -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (item in block.items) {
+                        Row(Modifier.padding(start = (2 + item.indent * 16).dp)) {
+                            Text(
+                                "${item.num}.", style = bodyStyle(13f, c.accentText, FontWeight.SemiBold, Leading.RELAXED, tabular = true),
+                                modifier = Modifier.widthIn(min = 20.dp),
+                            )
+                            Text(inlineText(item.text, c), style = body, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                        }
+                    }
+                }
+                is Block.Paragraph -> Text(inlineText(block.text, c), style = body)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTable(t: Block.Table) {
+    val c = Buh.colors
+    val shape = RoundedCornerShape(8.dp)
+    fun align(a: LookupMarkdown.Align) = when (a) {
+        LookupMarkdown.Align.Center -> TextAlign.Center
+        LookupMarkdown.Align.Right -> TextAlign.End
+        LookupMarkdown.Align.Left -> TextAlign.Start
+    }
+    Box(Modifier.fillMaxWidth().clip(shape).border(1.dp, c.divider, shape).horizontalScroll(rememberScrollState())) {
+        Column {
+            Row(Modifier.background(c.subtle)) {
+                t.headers.forEachIndexed { i, h ->
+                    Text(
+                        inlineText(h, c), style = bodyStyle(13f, c.text900, FontWeight.SemiBold, Leading.SNUG), textAlign = align(t.alignments[i]),
+                        modifier = Modifier.widthIn(min = 72.dp, max = 220.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            t.rows.forEach { row ->
+                Hairline()
+                Row {
+                    row.forEachIndexed { i, cell ->
+                        Text(
+                            inlineText(cell, c), style = bodyStyle(13f, c.text700, leading = Leading.SNUG), textAlign = align(t.alignments[i]),
+                            modifier = Modifier.widthIn(min = 72.dp, max = 220.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Inline spans → AnnotatedString; links open in the browser (http/https only). */
+private fun inlineText(text: String, c: BuhColors): AnnotatedString = buildAnnotatedString {
+    fun emit(spans: List<Inline>) {
+        for (s in spans) when (s) {
+            is Inline.Text -> append(s.text)
+            is Inline.Code -> withStyle(SpanStyle(fontFamily = BuhFonts.mono, fontSize = 12.5.sp, background = c.subtle, color = c.text900)) { append(s.text) }
+            is Inline.Link -> withLink(
+                LinkAnnotation.Url(
+                    s.url,
+                    TextLinkStyles(SpanStyle(color = c.accentText, textDecoration = TextDecoration.Underline)),
+                ),
+            ) { emit(s.children) }
+            is Inline.Bold -> withStyle(
+                SpanStyle(fontWeight = FontWeight.SemiBold, color = c.text900, fontStyle = if (s.italic) FontStyle.Italic else null),
+            ) { emit(s.children) }
+            is Inline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { emit(s.children) }
+            is Inline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { emit(s.children) }
+        }
+    }
+    emit(LookupMarkdown.inline(text))
+}

@@ -33,6 +33,10 @@ android {
         // Public identifiers from the web app's firebase-applet-config.json (not secrets).
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"862814696745-5bte3ouvhc5m17fdflvip5knkgih6up4.apps.googleusercontent.com\"")
         buildConfigField("String", "FIRESTORE_DATABASE_ID", "\"ai-studio-buh-a72757e2-732d-4d2b-9b59-7d141045dcc1\"")
+        // The buh. web server (Lookup calls its /api/agent/check). A public URL, not a secret:
+        // set the BUH_SERVER_URL repository variable (or -PbuhServerUrl=... locally).
+        val serverUrl = (System.getenv("BUH_SERVER_URL") ?: (project.findProperty("buhServerUrl") as String?) ?: "").trim().trimEnd('/')
+        buildConfigField("String", "BUH_SERVER_URL", "\"$serverUrl\"")
     }
 
     signingConfigs {
@@ -112,4 +116,7 @@ dependencies {
     // memory only), background sync with WorkManager.
     implementation(libs.play.services.auth)
     implementation(libs.androidx.work.runtime)
+
+    // Lookup: web images and video thumbnails.
+    implementation(libs.coil.compose)
 }

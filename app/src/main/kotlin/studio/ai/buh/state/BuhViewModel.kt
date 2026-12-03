@@ -5,6 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import studio.ai.buh.logic.Lookup
+import studio.ai.buh.lookup.LookupApi
+import studio.ai.buh.model.LookupEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -104,6 +110,21 @@ data class UiState(
     val pendingGoogleDelete: PendingGoogleDelete? = null,
     /** The "Reconnect Google" banner was dismissed (until the next time it's needed). */
     val googleBannerDismissed: Boolean = false,
+    // ---- Lookup (QuickCheckScreen.tsx) ----
+    val lookupEntries: List<LookupEntry> = emptyList(),
+    /** "Agenda on/off" (web: localStorage buh.lookup.includeAgenda.v1, default on). */
+    val lookupIncludeAgenda: Boolean = true,
+    val lookupLoading: Boolean = false,
+    val lookupError: String? = null,
+    /** The entry the sources pane shows (Inner); null = the latest. */
+    val lookupSelectedId: String? = null,
+    /** "Saved to Notes" feedback shown at the top of the feed for 2.2s. */
+    val lookupFeedback: String? = null,
+    /** Text to put back in the Lookup box after a failed check. */
+    val lookupRetryPrompt: String? = null,
+    val online: Boolean = true,
+    /** The toast offers Undo (deleted/cleared Lookup chats). */
+    val toastUndo: Boolean = false,
 )
 
 enum class GoogleItemKind { Task, Event }
@@ -147,6 +168,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             todayKey = todayKey,
             collapsedFolders = saved?.collapsedFolders?.toSet() ?: emptySet(),
             recentColors = saved?.recentColors ?: InitialData.RECENT_COLORS,
+            lookupEntries = saved?.lookupEntries.orEmpty(),
+            lookupIncludeAgenda = saved?.lookupIncludeAgenda ?: true,
         )
     }
 
@@ -559,7 +582,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSearchOpen(open: Boolean) = _state.update { it.copy(searchOpen = open) }
 
-    fun showToast(message: String?) = _state.update { it.copy(toast = message) }
+    fun showToast(message: String?) = _state.update { it.copy(toast = message, toastUndo = false) }
 
     /**
      * Back-layer stack (useAndroidBackNavigation.ts), highest priority first:
@@ -959,5 +982,210 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reorderNoteFolder(from: Int, to: Int) = _state.update { s ->
         s.noteFolders.moved(from, to)?.let { s.copy(noteFolders = it) } ?: s
+    }
+
+    // ---- Undo toast (FoldDeviceFrame showUndoToast) ---------------------------------------------
+
+    private var undoAction: (() -> Unit)? = null
+
+    private fun flashUndo(message: String, undo: () -> Unit) {
+        undoAction = undo
+        _state.update { it.copy(toast = message, toastUndo = true) }
+        viewModelScope.launch {
+            delay(4000)
+            _state.update { if (it.toast == message) it.copy(toast = null, toastUndo = false) else it }
+            if (_state.value.toast == null) undoAction = null
+        }
+    }
+
+    fun undoToast() {
+        val undo = undoAction ?: return
+        undoAction = null
+        _state.update { it.copy(toast = null, toastUndo = false) }
+        undo()
+    }
+
+    // ---- Lookup (QuickCheckScreen.tsx + FoldDeviceFrame handlers) -------------------------------
+
+    private fun connectedNow(): Boolean {
+        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java) ?: return true
+        return cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }
+
+    init {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            _state.update { it.copy(online = connectedNow()) }
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { _state.update { it.copy(online = true) } }
+                override fun onLost(network: Network) { _state.update { it.copy(online = connectedNow()) } }
+            })
+        }
+    }
+
+    private fun clockNow(): String = TimeFormats.formatClock(LocalTime.now(), _state.value.settings.timeFormat ?: TimeFormat.H24)
+
+    private fun addLookupEntry(entry: LookupEntry) = _state.update { s ->
+        s.copy(lookupEntries = (s.lookupEntries + entry).takeLast(Lookup.MAX_ENTRIES), lookupSelectedId = entry.id)
+    }
+
+    /** runOfflineWorkspaceLookup: answer from saved tasks, schedule and notes. */
+    private fun runOfflineLookup(query: String) {
+        val s = _state.value
+        addLookupEntry(
+            LookupEntry(
+                id = "qc-offline-${System.currentTimeMillis()}",
+                prompt = query,
+                answer = Lookup.offlineAnswer(query, s.tasks, s.events, s.notes),
+                timestamp = "${clockNow()} · Offline",
+                usedAgenda = true,
+            ),
+        )
+    }
+
+    /** runQuickCheck: live answer from the buh. server, or the offline workspace search. */
+    fun runLookup(raw: String) {
+        val query = raw.trim()
+        val s0 = _state.value
+        if (query.isEmpty() || s0.lookupLoading) return
+        _state.update { it.copy(lookupError = null, lookupRetryPrompt = null) }
+        if (!s0.online || !connectedNow()) {
+            runOfflineLookup(query)
+            return
+        }
+        _state.update { it.copy(lookupLoading = true) }
+        val agenda = if (s0.lookupIncludeAgenda) Lookup.agendaContext(s0.tasks, s0.events, s0.todayKey) else null
+        val body = Lookup.requestBody(query, s0.lookupEntries, agenda)
+        viewModelScope.launch {
+            try {
+                val r = LookupApi.check(body)
+                addLookupEntry(
+                    LookupEntry(
+                        id = "qc-${System.currentTimeMillis()}",
+                        prompt = query,
+                        answer = r.answer,
+                        sources = r.sources,
+                        media = r.media,
+                        webSearchQueries = r.webSearchQueries,
+                        timestamp = clockNow(),
+                        usedAgenda = s0.lookupIncludeAgenda,
+                    ),
+                )
+            } catch (e: LookupApi.LookupFailed) {
+                _state.update { it.copy(lookupError = e.message, lookupRetryPrompt = query) }
+            } catch (e: java.io.IOException) {
+                if (!connectedNow()) runOfflineLookup(query)
+                else _state.update { it.copy(lookupError = "Unable to reach quick-check service.", lookupRetryPrompt = query) }
+            } finally {
+                _state.update { it.copy(lookupLoading = false) }
+            }
+        }
+    }
+
+    fun consumeLookupRetryPrompt() = _state.update { it.copy(lookupRetryPrompt = null) }
+
+    fun setLookupIncludeAgenda(on: Boolean) = _state.update { it.copy(lookupIncludeAgenda = on) }
+
+    fun selectLookupEntry(id: String?) = _state.update { it.copy(lookupSelectedId = id) }
+
+    /** handleDeleteLookupEntry, with Undo. */
+    fun deleteLookupEntry(id: String) {
+        val entries = _state.value.lookupEntries
+        val index = entries.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val deleted = entries[index]
+        _state.update { s ->
+            s.copy(lookupEntries = s.lookupEntries.filterNot { it.id == id }, lookupSelectedId = s.lookupSelectedId.takeIf { it != id })
+        }
+        flashUndo("Deleted \"${deleted.prompt}\"") {
+            _state.update { s ->
+                if (s.lookupEntries.any { it.id == deleted.id }) s
+                else s.copy(lookupEntries = s.lookupEntries.toMutableList().apply { add(index.coerceAtMost(size), deleted) })
+            }
+        }
+    }
+
+    /** handleClearLookupEntries, with Undo. */
+    fun clearLookupEntries() {
+        val snapshot = _state.value.lookupEntries
+        if (snapshot.isEmpty()) return
+        _state.update { it.copy(lookupEntries = emptyList(), lookupSelectedId = null, lookupError = null) }
+        flashUndo(if (snapshot.size == 1) "Cleared 1 Lookup chat" else "Cleared ${snapshot.size} Lookup chats") {
+            _state.update { it.copy(lookupEntries = snapshot) }
+        }
+    }
+
+    private fun markLookupSaved(entryId: String, task: Boolean, savedId: String) = _state.update { s ->
+        s.copy(
+            lookupEntries = s.lookupEntries.map { e ->
+                when {
+                    e.id != entryId -> e
+                    task -> e.copy(savedTask = true, savedTaskId = savedId)
+                    else -> e.copy(savedNote = true, savedNoteId = savedId)
+                }
+            },
+        )
+    }
+
+    /** "Add task": an Inbox task with the answer as its notes. */
+    fun saveLookupAsTask(entryId: String) {
+        val s = _state.value
+        val entry = s.lookupEntries.firstOrNull { it.id == entryId } ?: return
+        val task = TaskItem(
+            id = "t-qc-${System.currentTimeMillis()}",
+            title = entry.prompt,
+            timeLabel = NO_TIME_SET,
+            dateKey = "",
+            category = "Inbox",
+            isInbox = true,
+            notes = entry.answer,
+            source = ItemSource.Local,
+        )
+        val saved = if (sendsTasksToGoogle(s)) GoogleSync.asGoogleTask(task) else task
+        _state.update { it.copy(tasks = it.tasks + saved) }
+        markLookupSaved(entryId, task = true, savedId = saved.id)
+    }
+
+    /** Tap "Added task" again: delete that task (Google tasks still ask first). */
+    fun removeLookupTask(entryId: String, taskId: String) {
+        deleteTask(taskId)
+        _state.update { s ->
+            s.copy(lookupEntries = s.lookupEntries.map { if (it.id == entryId && it.savedTaskId == null) it.copy(savedTask = false) else it })
+        }
+    }
+
+    /** "Save note": handleCreateNote(prompt, answer) in the first folder. */
+    fun saveLookupAsNote(entryId: String) {
+        val entry = _state.value.lookupEntries.firstOrNull { it.id == entryId } ?: return
+        val now = System.currentTimeMillis()
+        val id = "n-$now"
+        val body = entry.answer.trim()
+        _state.update { s ->
+            val minOrder = s.notes.mapNotNull { it.sortOrder }.minOrNull()
+            val note = NoteItem(
+                id = id,
+                title = entry.prompt.trim().ifEmpty { if (body.isNotEmpty()) "Untitled Note" else "" },
+                folder = s.noteFolders.firstOrNull() ?: "Work",
+                updatedAt = "Created just now",
+                pinned = false,
+                sortOrder = if (minOrder != null) minOrder - 1000 else 1000,
+                blocks = listOf(NoteBlock("b-$now-1", NoteBlockType.Paragraph, body)),
+            )
+            s.copy(notes = listOf(note) + s.notes, selectedNoteId = id, lookupFeedback = "Saved to Notes")
+        }
+        markLookupSaved(entryId, task = false, savedId = id)
+        viewModelScope.launch {
+            delay(2200)
+            _state.update { if (it.lookupFeedback == "Saved to Notes") it.copy(lookupFeedback = null) else it }
+        }
+    }
+
+    /** Tap "Saved note" again: delete that note. */
+    fun removeLookupNote(entryId: String, noteId: String) = _state.update { s ->
+        s.copy(
+            notes = s.notes.filterNot { it.id == noteId },
+            selectedNoteId = s.selectedNoteId.takeIf { it != noteId },
+            lookupEntries = s.lookupEntries.map { if (it.id == entryId && it.savedNoteId == null) it.copy(savedNote = false) else it },
+        )
     }
 }

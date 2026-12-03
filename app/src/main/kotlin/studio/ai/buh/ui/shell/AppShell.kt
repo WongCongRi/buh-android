@@ -50,7 +50,7 @@ import studio.ai.buh.ui.components.plainClickable
 import studio.ai.buh.ui.icons.Lucide
 import studio.ai.buh.ui.overview.OverviewActions
 import studio.ai.buh.ui.overview.OverviewScreen
-import studio.ai.buh.ui.screens.LookupScreen
+import studio.ai.buh.ui.lookup.LookupScreen
 import studio.ai.buh.ui.notes.NoteActions
 import studio.ai.buh.ui.notes.NotesScreen
 import studio.ai.buh.ui.screens.SettingsScreen
@@ -181,7 +181,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
                     when (state.activeScreen) {
                         ScreenId.Home -> OverviewScreen(state, inner, today, taskActions, overviewActions)
                         ScreenId.Tasks -> TasksScreen(state, inner, today, taskActions)
-                        ScreenId.Agent -> LookupScreen(inner)
+                        ScreenId.Agent -> LookupScreen(state, inner, vm)
                         ScreenId.Notes -> NotesScreen(state, inner, noteActions)
                         ScreenId.Settings -> SettingsScreen(state, inner, vm)
                     }
@@ -210,7 +210,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
         QuickAddSheet(state, inner, vm)
         SearchOverlay(state, vm)
         GoogleDeleteDialog(state, vm)
-        ToastHost(state.toast, bottomOffset = if (inner) 16.dp else 70.dp)
+        ToastHost(state.toast, bottomOffset = if (inner) 16.dp else 70.dp, onUndo = if (state.toastUndo) vm::undoToast else null)
     }
 }
 

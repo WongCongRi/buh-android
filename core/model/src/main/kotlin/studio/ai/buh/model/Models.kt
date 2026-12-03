@@ -178,6 +178,47 @@ data class NoteItem(
     val blocks: List<NoteBlock> = emptyList(),
 )
 
+// ---- Lookup (QuickCheckScreen.tsx QuickCheckEntry) ----------------------------------------------
+
+@Serializable
+data class LookupSource(val title: String = "", val uri: String)
+
+@Serializable
+enum class LookupMediaType {
+    @SerialName("image") Image,
+    @SerialName("video") Video,
+}
+
+@Serializable
+data class LookupMedia(
+    val id: String,
+    val type: LookupMediaType = LookupMediaType.Image,
+    val title: String = "",
+    val url: String,
+    val embedUrl: String? = null,
+    val thumbnailUrl: String? = null,
+    val sourceName: String? = null,
+    val sourceUrl: String? = null,
+    val mimeType: String? = null,
+)
+
+@Serializable
+data class LookupEntry(
+    val id: String,
+    val prompt: String,
+    val answer: String,
+    val sources: List<LookupSource> = emptyList(),
+    val media: List<LookupMedia> = emptyList(),
+    val webSearchQueries: List<String> = emptyList(),
+    /** Display label, e.g. "14:05" or "14:05 · Offline" (same as the web). */
+    val timestamp: String = "",
+    val usedAgenda: Boolean = false,
+    val savedTask: Boolean? = null,
+    val savedTaskId: String? = null,
+    val savedNote: Boolean? = null,
+    val savedNoteId: String? = null,
+)
+
 @Serializable
 data class DesignDecisions(
     val visualStyle: VisualStyle = VisualStyle.Minimal,

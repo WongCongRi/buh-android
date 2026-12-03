@@ -6,6 +6,7 @@ import studio.ai.buh.logic.InitialData
 import studio.ai.buh.model.AppSettings
 import studio.ai.buh.model.CalendarEvent
 import studio.ai.buh.model.DesignDecisions
+import studio.ai.buh.model.LookupEntry
 import studio.ai.buh.model.NoteItem
 import studio.ai.buh.model.ScreenId
 import studio.ai.buh.model.TaskItem
@@ -30,6 +31,9 @@ data class PersistedState(
     val activeScreen: ScreenId = ScreenId.Home,
     val collapsedFolders: List<String> = emptyList(),
     val recentColors: List<String> = InitialData.RECENT_COLORS,
+    /** Lookup chats (web: loadCachedLookupEntries; the last 30). */
+    val lookupEntries: List<LookupEntry> = emptyList(),
+    val lookupIncludeAgenda: Boolean = true,
 )
 
 fun UiState.toPersisted() = PersistedState(
@@ -44,6 +48,8 @@ fun UiState.toPersisted() = PersistedState(
     activeScreen = activeScreen,
     collapsedFolders = collapsedFolders.toList(),
     recentColors = recentColors,
+    lookupEntries = lookupEntries,
+    lookupIncludeAgenda = lookupIncludeAgenda,
 )
 
 /** Atomic JSON file store in the app's private files directory. */
