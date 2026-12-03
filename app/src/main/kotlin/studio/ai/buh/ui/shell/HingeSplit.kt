@@ -37,7 +37,7 @@ fun HingeSplitRow(
     val hinge = if (hingeAware) LocalHinge.current else null
     var originX by remember { mutableFloatStateOf(0f) }
     Layout(
-        contents = listOf({ Box { left() } }, { Box { right() } }),
+        contents = listOf<@Composable () -> Unit>({ Box { left() } }, { Box { right() } }),
         modifier = modifier.onGloballyPositioned { originX = it.positionInWindow().x },
     ) { (l, r), constraints ->
         val w = constraints.maxWidth

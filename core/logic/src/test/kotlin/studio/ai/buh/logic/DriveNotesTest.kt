@@ -43,6 +43,26 @@ class DriveNotesTest {
     }
 
     @Test
+    fun paragraphLineBreaksSurviveTheRoundTrip() {
+        val md = note.copy(
+            blocks = listOf(
+                NoteBlock("p1", NoteBlockType.Paragraph, "# Plan\n\nFirst line\n- dash item\n**bold** end"),
+                NoteBlock("c1", NoteBlockType.Checklist, "Pack", checked = false),
+                NoteBlock("p2", NoteBlockType.Paragraph, "## Solo heading line"),
+            ),
+        )
+        val text = DriveNotes.toPlainText(md)
+        assertEquals("# Plan\n\nFirst line\n- dash item\n**bold** end\n☐ Pack\n## Solo heading line", text)
+        val exported = "﻿" + text.replace("\n", "\r\n") + "\r\n"
+        assertTrue(DriveNotes.sameBody(exported, md))
+        assertEquals(md.blocks, DriveNotes.fromPlainText(exported, md.blocks) { "new-$it" })
+        // A line added in Docs inside the paragraph stays in it.
+        val edited = DriveNotes.fromPlainText("# Plan\n\nFirst line\n- dash item\n**bold** end\n☐ Pack\n## Solo heading line\nAdded", md.blocks) { "new-$it" }
+        assertEquals("# Plan\n\nFirst line\n- dash item\n**bold** end", edited[0].text)
+        assertEquals("Added", edited.last().text)
+    }
+
+    @Test
     fun emptyDocBecomesOneEmptyParagraph() {
         val parsed = DriveNotes.fromPlainText("﻿", emptyList()) { "p$it" }
         assertEquals(listOf(NoteBlock("p0", NoteBlockType.Paragraph, "")), parsed)

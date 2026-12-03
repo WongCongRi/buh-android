@@ -27,8 +27,13 @@ object DriveNotes {
 
     fun docTitle(note: NoteItem) = note.title.trim().ifEmpty { "Untitled Note" }
 
+    /**
+     * A paragraph keeps its line breaks: each of its lines is its own Doc line (they're read back into
+     * one paragraph by [fromPlainText]). Single-line rows (heading, bullet, checklist) can't hold one.
+     */
     fun toPlainText(note: NoteItem): String = note.blocks.joinToString("\n") { b ->
-        val text = b.text.replace("\r\n", " ").replace("\n", " ")
+        val raw = b.text.replace("\r\n", "\n").replace("\r", "\n")
+        val text = if (b.type == NoteBlockType.Paragraph) raw else raw.replace("\n", " ")
         when (b.type) {
             NoteBlockType.Heading -> "# $text"
             NoteBlockType.Bullet -> BULLET + text
@@ -37,15 +42,38 @@ object DriveNotes {
         }
     }
 
+    private fun normalize(raw: String) = raw.removePrefix("﻿").replace("\r\n", "\n").replace("\r", "\n").trimEnd('\n', ' ')
+
+    /** The exported Doc text is what was uploaded for [note] (Docs adds a BOM, CRLF and trailing newlines). */
+    fun sameBody(exported: String, note: NoteItem) = normalize(exported) == normalize(toPlainText(note))
+
     private val CHECK_ASCII = Regex("^\\[( |x|X)]\\s?")
+
+    private fun isRowLine(line: String) = line.startsWith(BULLET) || line.startsWith(UNCHECKED) || line.startsWith(CHECKED)
 
     /**
      * Parse Docs' plain-text export back into blocks. Block ids are kept where the type at the
-     * same position is unchanged, so the note editor doesn't lose its place.
+     * same position is unchanged, so the note editor doesn't lose its place. Where the previous note
+     * had a multi-line paragraph, the same number of lines is read back into one paragraph (line breaks
+     * kept), and an unchanged paragraph line such as a Markdown "# Title" stays a paragraph.
      */
     fun fromPlainText(raw: String, previous: List<NoteBlock>, newId: (Int) -> String): List<NoteBlock> {
         val lines = raw.removePrefix("﻿").replace("\r\n", "\n").replace("\r", "\n").trimEnd('\n', ' ').split("\n")
-        val blocks = lines.mapIndexed { i, line ->
+        val blocks = mutableListOf<NoteBlock>()
+        var li = 0
+        while (li < lines.size) {
+            val i = blocks.size
+            val prev = previous.getOrNull(i)
+            if (prev != null && prev.type == NoteBlockType.Paragraph) {
+                val k = prev.text.replace("\r\n", "\n").split("\n").size
+                val chunk = if (li + k <= lines.size) lines.subList(li, li + k) else null
+                if (chunk != null && (chunk.joinToString("\n") == prev.text || (k > 1 && chunk.none(::isRowLine)))) {
+                    blocks += NoteBlock(prev.id, NoteBlockType.Paragraph, chunk.joinToString("\n"))
+                    li += k
+                    continue
+                }
+            }
+            val line = lines[li++]
             val (type, text, checked) = when {
                 line.startsWith("# ") -> Triple(NoteBlockType.Heading, line.substring(2), null)
                 line.startsWith(BULLET) -> Triple(NoteBlockType.Bullet, line.substring(BULLET.length), null)
@@ -58,8 +86,7 @@ object DriveNotes {
                 }
                 else -> Triple(NoteBlockType.Paragraph, line, null)
             }
-            val prev = previous.getOrNull(i)
-            NoteBlock(
+            blocks += NoteBlock(
                 id = if (prev != null && prev.type == type) prev.id else newId(i),
                 type = type,
                 text = text,

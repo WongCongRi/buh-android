@@ -757,6 +757,12 @@ object GoogleSync {
             // An unsent edit here (or the note open in the editor) wins over the Docs edit.
             if (local.id == current.editingNoteId || DriveNotes.pushKey(local, current.noteFolders) != base.key) continue
             val text = api.exportText(fileId) ?: continue
+            // Docs bumps modifiedTime after our own upload too: an unchanged body and title change nothing
+            // here (re-parsing it could only lose formatting), only the stored modifiedTime.
+            if (DriveNotes.sameBody(text, local) && (doc.str("name") ?: local.title) == DriveNotes.docTitle(local)) {
+                meta = meta.copy(noteBase = meta.noteBase + (noteId to base.copy(modifiedTime = modified)))
+                continue
+            }
             val note = local.copy(
                 title = doc.str("name") ?: local.title,
                 // A Doc moved to another buh. folder in Drive moves the note; anything else keeps its folder.
