@@ -211,7 +211,7 @@ private fun CompletedHistoryRow(state: UiState, vm: BuhViewModel) {
             Text("Completed tasks history", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
             Text(label, style = bodyStyle(12.5f, c.text500, leading = Leading.TIGHT, tabular = true))
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((text, y, m) in listOf(Triple("1m", 0, 1), Triple("3m", 0, 3), Triple("6m", 0, 6), Triple("1y", 1, 0), Triple("All", 0, 0))) {
                 Chip(text, if (years == y && months == m) ChipTone.Accent else ChipTone.Subtle, { vm.setCompletedHistory(y, m) }, size = 12.5f, padding = pad)
             }
