@@ -431,8 +431,11 @@ private fun SearchRow(hit: SearchHit, state: UiState, onClick: () -> Unit) {
                 }
                 is SearchHit.NoteHit -> {
                     EllipsisText(hit.note.title, bodyStyle(14.5f, c.text900, FontWeight.Medium, Leading.SNUG))
-                    hit.snippet?.let { EllipsisText(it, bodyStyle(12.5f, c.text500, leading = Leading.TIGHT)) }
-                    EllipsisText("Note · ${hit.note.folder} · ${hit.note.updatedAt}", bodyStyle(12f, c.text400, leading = Leading.TIGHT))
+                    hit.snippet?.let {
+                        val style = bodyStyle(12.5f, c.text500, leading = Leading.TIGHT)
+                        if (hit.note.markdownEnabled == true) studio.ai.buh.ui.notes.MarkdownPreviewText(it, style, c) else EllipsisText(it, style)
+                    }
+                    EllipsisText("Note ·${hit.note.folder} · ${hit.note.updatedAt}", bodyStyle(12f, c.text400, leading = Leading.TIGHT))
                 }
             }
         }

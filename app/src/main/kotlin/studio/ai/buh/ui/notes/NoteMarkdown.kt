@@ -1,0 +1,124 @@
+package studio.ai.buh.ui.notes
+
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import studio.ai.buh.logic.MarkdownLive
+import studio.ai.buh.logic.MarkdownLive.LineKind
+import studio.ai.buh.logic.MarkdownLive.Segment
+import studio.ai.buh.logic.MarkdownLive.Style
+import studio.ai.buh.ui.theme.BuhColors
+import studio.ai.buh.ui.theme.BuhFonts
+
+/** getSegmentClassName (MarkdownLiveField) / getPreviewTokenClass (MarkdownPreviewText). */
+private fun segmentStyle(seg: Segment, kind: LineKind, c: BuhColors, preview: Boolean): SpanStyle? {
+    if (seg.style == Style.Syntax) {
+        val glyph = seg.raw.firstOrNull()
+        return when {
+            glyph == MarkdownLive.QUOTE_GLYPH -> SpanStyle(color = c.accent, fontStyle = FontStyle.Normal)
+            glyph == MarkdownLive.BULLET_GLYPH -> SpanStyle(color = c.text400, fontStyle = FontStyle.Normal)
+            else -> SpanStyle(color = c.text400, fontWeight = FontWeight.Normal, fontStyle = FontStyle.Normal, textDecoration = TextDecoration.None)
+        }
+    }
+    val m = seg.marks ?: return null
+    var s = SpanStyle()
+    if (m.code) {
+        s = s.merge(SpanStyle(fontFamily = BuhFonts.mono, fontSize = 0.9.em, background = c.subtle))
+        if (!m.bold && !m.link && !m.strike) s = s.merge(SpanStyle(color = c.text900))
+    }
+    if (m.bold) {
+        s = s.merge(SpanStyle(fontWeight = FontWeight.SemiBold))
+        if (!m.link && !m.strike) s = s.merge(SpanStyle(color = c.text900))
+    }
+    if (m.italic) s = s.merge(SpanStyle(fontStyle = FontStyle.Italic))
+    if (m.strike) {
+        s = s.merge(SpanStyle(textDecoration = TextDecoration.LineThrough))
+        if (!m.link) s = s.merge(SpanStyle(color = if (preview) c.text500.copy(alpha = 0.75f) else c.text400))
+    }
+    if (m.link) s = s.merge(SpanStyle(color = c.accentText, textDecoration = TextDecoration.Underline))
+    return s
+}
+
+/** getLineClassName: headings grow (editor) or just turn semibold (one-line preview); quotes are italic. */
+private fun lineStyle(kind: LineKind, c: BuhColors, preview: Boolean): SpanStyle? = when (kind) {
+    LineKind.H1, LineKind.H2, LineKind.H3 -> if (preview) {
+        SpanStyle(fontWeight = FontWeight.SemiBold, color = c.text700)
+    } else {
+        SpanStyle(
+            fontFamily = BuhFonts.display, fontWeight = FontWeight.SemiBold,
+            fontSize = when (kind) { LineKind.H1 -> 20.sp; LineKind.H2 -> 17.5.sp; else -> 16.sp },
+            color = if (kind == LineKind.H3) c.text700 else c.text900,
+        )
+    }
+    LineKind.Quote -> SpanStyle(fontStyle = FontStyle.Italic, color = c.text600)
+    else -> null
+}
+
+/** Builds the visible text of [lines] with markdown styles (hidden segments are skipped). */
+fun markdownAnnotated(lines: List<MarkdownLive.Line>, c: BuhColors, preview: Boolean): AnnotatedString = buildAnnotatedString {
+    lines.forEachIndexed { i, line ->
+        // The line style goes first so token styles (bold/link colours) layered on top win.
+        val ls = lineStyle(line.kind, c, preview)
+        if (ls != null) pushStyle(ls)
+        for (seg in line.segments) {
+            if (!seg.visible) continue
+            val ss = segmentStyle(seg, line.kind, c, preview)
+            if (ss != null) withStyle(ss) { append(seg.raw) } else append(seg.raw)
+        }
+        if (ls != null) pop()
+        if (i < lines.lastIndex) append('\n')
+    }
+}
+
+/**
+ * MarkdownLiveField for Compose text fields: styles the raw text, hides syntax away from the caret
+ * and maps caret offsets between raw and visible text. Re-created whenever the selection or focus
+ * changes, since what's revealed depends on where the caret is.
+ */
+data class MarkdownLiveTransformation(
+    val selectionStart: Int,
+    val selectionEnd: Int,
+    val focused: Boolean,
+    val allowBlockSyntax: Boolean,
+    val colors: BuhColors,
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val p = MarkdownLive.project(
+            raw, selectionStart.coerceIn(0, raw.length), selectionEnd.coerceIn(0, raw.length), focused, allowBlockSyntax, glyphs = true,
+        )
+        val shown = markdownAnnotated(p.lines, colors, preview = false)
+        val visLen = shown.length
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = MarkdownLive.rawToVisible(p, offset).coerceIn(0, visLen)
+            override fun transformedToOriginal(offset: Int) =
+                MarkdownLive.visibleToRaw(p, offset, after = offset >= visLen).coerceIn(0, raw.length)
+        }
+        return TransformedText(shown, mapping)
+    }
+}
+
+/** MarkdownPreviewText (single line): first non-blank line, syntax hidden, bullets as "•". */
+@Composable
+fun MarkdownPreviewText(text: String, style: TextStyle, c: BuhColors, modifier: Modifier = Modifier) {
+    val annotated = remember(text, c) {
+        MarkdownLive.previewLine(text)?.let { markdownAnnotated(listOf(it), c, preview = true) }
+            ?: AnnotatedString(text.lineSequence().firstOrNull { it.isNotBlank() } ?: text)
+    }
+    Text(annotated, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}

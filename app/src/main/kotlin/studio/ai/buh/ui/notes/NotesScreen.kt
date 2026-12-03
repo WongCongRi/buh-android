@@ -54,6 +54,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -265,7 +266,7 @@ private fun DraggedNoteRow(note: NoteItem) {
         }
         Column(Modifier.weight(1f)) {
             NoteTitleLine(note)
-            Text(previewText(note), style = bodyStyle(13f, c.text500), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            NotePreview(note, bodyStyle(13f, c.text500), Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -287,10 +288,18 @@ private fun NoteRow(note: NoteItem, onOpen: () -> Unit) {
     val s = Buh.shapes
     Column(Modifier.fillMaxWidth().plainClickable(onClick = onOpen).padding(horizontal = s.rowPaddingH, vertical = s.rowPaddingV)) {
         NoteTitleLine(note, Modifier.fillMaxWidth())
-        Text(
-            previewText(note), style = bodyStyle(13f, Buh.colors.text500, leading = Leading.SNUG),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
-        )
+        NotePreview(note, bodyStyle(13f, Buh.colors.text500, leading = Leading.SNUG), Modifier.padding(top = 2.dp))
+    }
+}
+
+/** Second line of a note row: formatted (syntax hidden) when the note has Markdown on, like the web. */
+@Composable
+private fun NotePreview(note: NoteItem, style: TextStyle, modifier: Modifier) {
+    val text = previewText(note)
+    if (note.markdownEnabled == true && note.blocks.any { it.text.isNotBlank() }) {
+        MarkdownPreviewText(text, style, Buh.colors, modifier)
+    } else {
+        Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
     }
 }
 
@@ -314,7 +323,7 @@ private fun ShiftRow(
         DragHandle(drag, note.id, "Drag ${note.title.ifBlank { UNTITLED }}", onDrop = onDrop)
         Column(Modifier.weight(1f)) {
             NoteTitleLine(note)
-            Text(previewText(note), style = bodyStyle(13f, c.text500), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            NotePreview(note, bodyStyle(13f, c.text500), Modifier.padding(top = 2.dp))
         }
         Spacer(Modifier.width(8.dp))
         StepButton(Lucide.ArrowUp, "Move ${note.title.ifBlank { UNTITLED }} up", canUp, onUp)
@@ -356,6 +365,7 @@ private fun PlaceholderField(
     singleLine: Boolean,
     modifier: Modifier,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -369,6 +379,7 @@ private fun PlaceholderField(
             cursorBrush = SolidColor(Buh.colors.accentText),
             keyboardOptions = if (singleLine) KeyboardOptions(imeAction = ImeAction.Next) else KeyboardOptions.Default,
             keyboardActions = keyboardActions,
+            visualTransformation = visualTransformation,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -395,6 +406,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     val titleRequester = remember { FocusRequester() }
     var title by remember { mutableStateOf(TextFieldValue(note.title, TextRange(note.title.length))) }
     var activeBlockId by remember { mutableStateOf<String?>(null) }
+    var focusedBlockId by remember { mutableStateOf<String?>(null) }
     /** blockId to caretAtEnd */
     var pendingFocus by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val markdownOn = note.markdownEnabled == true
@@ -572,7 +584,21 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                         }
                         val fieldMod = Modifier
                             .focusRequester(requester(block.id))
-                            .onFocusChanged { if (it.isFocused) activeBlockId = block.id }
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    activeBlockId = block.id
+                                    focusedBlockId = block.id
+                                } else if (focusedBlockId == block.id) {
+                                    focusedBlockId = null
+                                }
+                            }
+                        // MarkdownLiveField: paragraphs get block syntax (# > -), other rows inline only.
+                        val md: VisualTransformation = if (markdownOn) {
+                            MarkdownLiveTransformation(
+                                v.selection.start, v.selection.end, focusedBlockId == block.id,
+                                allowBlockSyntax = block.type == NoteBlockType.Paragraph, colors = c,
+                            )
+                        } else VisualTransformation.None
                         when (block.type) {
                             NoteBlockType.Heading -> PlaceholderField(
                                 v, onChange, "Section heading...",
@@ -581,6 +607,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                 modifier = fieldMod.fillMaxWidth().padding(top = 4.dp)
                                     .onBackspaceWhenEmpty({ block.text.isEmpty() }) { removeBlock(block.id, true) },
                                 keyboardActions = KeyboardActions(onNext = { appendBlock(NoteBlockType.Paragraph, block.id) }),
+                                visualTransformation = md,
                             )
                             NoteBlockType.Checklist -> Row(verticalAlignment = Alignment.Top) {
                                 val checked = block.checked == true
@@ -603,6 +630,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                     keyboardActions = KeyboardActions(onNext = {
                                         if (block.text.isBlank()) convertToParagraph(block.id) else appendBlock(NoteBlockType.Checklist, block.id)
                                     }),
+                                    visualTransformation = md,
                                 )
                                 IconAction(Lucide.X, "Remove checklist row", { removeBlock(block.id, false) }, tint = c.text400, padding = 4.dp)
                             }
@@ -616,6 +644,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                     keyboardActions = KeyboardActions(onNext = {
                                         if (block.text.isBlank()) convertToParagraph(block.id) else appendBlock(NoteBlockType.Bullet, block.id)
                                     }),
+                                    visualTransformation = md,
                                 )
                                 IconAction(Lucide.X, "Remove list row", { removeBlock(block.id, false) }, tint = c.text400, padding = 4.dp)
                             }
@@ -627,6 +656,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                 bodyStyle15, c.text400, singleLine = false,
                                 modifier = fieldMod.fillMaxWidth()
                                     .onBackspaceWhenEmpty({ block.text.isEmpty() && note.blocks.size > 1 }) { removeBlock(block.id, true) },
+                                visualTransformation = md,
                             )
                         }
                     }

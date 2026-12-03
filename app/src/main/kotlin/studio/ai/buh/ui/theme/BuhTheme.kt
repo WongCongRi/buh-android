@@ -1,5 +1,7 @@
 package studio.ai.buh.ui.theme
 
+import android.content.Context
+import android.graphics.Typeface
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -8,8 +10,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.AndroidFont
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -78,9 +83,40 @@ data class BuhShapes(
     val button = RoundedCornerShape(buttonRadius)
 }
 
+/**
+ * One weight of a bundled variable font. Compose's own `Font(res, weight, variationSettings)` applies
+ * the 'wght' axis through a shared Paint that skips the call when the settings string matches the
+ * previous one, so a second family loaded at the same weight silently fell back to Regular (titles
+ * that should be SemiBold rendered regular). Building the instance with the platform Font.Builder
+ * pins the axis for each weight.
+ */
 @OptIn(ExperimentalTextApi::class)
-private fun variableFont(res: Int, weight: Int) =
-    Font(res, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+private class VariableFont(val res: Int, override val weight: FontWeight) :
+    AndroidFont(FontLoadingStrategy.Blocking, VariableFontLoader, FontVariation.Settings()) {
+    override val style: FontStyle = FontStyle.Normal
+    override fun equals(other: Any?) = other is VariableFont && other.res == res && other.weight == weight
+    override fun hashCode() = res * 31 + weight.weight
+    override fun toString() = "VariableFont(res=$res, weight=${weight.weight})"
+}
+
+private object VariableFontLoader : AndroidFont.TypefaceLoader {
+    override fun loadBlocking(context: Context, font: AndroidFont): Typeface? {
+        val f = font as VariableFont
+        val w = f.weight.weight
+        val platform = android.graphics.fonts.Font.Builder(context.resources, f.res)
+            .setWeight(w)
+            .setFontVariationSettings("'wght' $w")
+            .build()
+        val family = android.graphics.fonts.FontFamily.Builder(platform).build()
+        return Typeface.CustomFallbackBuilder(family)
+            .setStyle(android.graphics.fonts.FontStyle(w, android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+            .build()
+    }
+
+    override suspend fun awaitLoad(context: Context, font: AndroidFont): Typeface? = loadBlocking(context, font)
+}
+
+private fun variableFont(res: Int, weight: Int): Font = VariableFont(res, FontWeight(weight))
 
 object BuhFonts {
     /** Plus Jakarta Sans — headings and the wordmark */
