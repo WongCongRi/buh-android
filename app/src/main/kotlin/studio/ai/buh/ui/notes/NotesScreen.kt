@@ -76,6 +76,7 @@ import studio.ai.buh.ui.components.draggedPlaceholder
 import studio.ai.buh.ui.components.IconAction
 import studio.ai.buh.ui.components.buhCard
 import studio.ai.buh.ui.components.plainClickable
+import studio.ai.buh.ui.components.searchHighlight
 import studio.ai.buh.ui.icons.Lucide
 import studio.ai.buh.ui.theme.Buh
 import studio.ai.buh.ui.theme.BuhFonts
@@ -244,7 +245,9 @@ private fun NoteList(state: UiState, folders: List<String>, actions: NoteActions
                                         },
                                     )
                                 } else {
-                                    NoteRow(note) { actions.onOpen(note.id) }
+                                    Box(Modifier.searchHighlight(note.id == state.highlightId)) {
+                                        NoteRow(note) { actions.onOpen(note.id) }
+                                    }
                                 }
                             }
                         }

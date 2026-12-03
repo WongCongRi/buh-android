@@ -42,11 +42,17 @@ class MainActivity : ComponentActivity() {
             vm.onGoogleConsentResult(result.resultCode == RESULT_OK, result.data)
         }
 
+    private val updateFlow = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { }
+    private val updates by lazy { InAppUpdates(this, updateFlow) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notifications.ensureChannels(this)
         publishLauncherShortcuts()
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+            updates.check()
+        }
 
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
@@ -107,10 +113,21 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         vm.flushNow()
         vm.onBackground()
+        updates.installIfReady()
         super.onStop()
     }
 
+    override fun onDestroy() {
+        updates.release()
+        super.onDestroy()
+    }
+
     private fun handleIntent(intent: Intent?) {
+        // Google Assistant "Note to self" / "create a note in buh." and the share sheet (text only).
+        if (intent?.action == ACTION_CREATE_NOTE || (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain")) {
+            vm.createNoteFromText(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getStringExtra(Intent.EXTRA_TEXT))
+            return
+        }
         vm.handleShortcut(intent?.getStringExtra(EXTRA_SHORTCUT))
         intent?.getStringExtra(EXTRA_OPEN_TASK)?.let { vm.openTask(it) }
     }
@@ -140,5 +157,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SHORTCUT = "shortcut"
         const val EXTRA_OPEN_TASK = "openTask"
+        const val ACTION_CREATE_NOTE = "com.google.android.gms.actions.CREATE_NOTE"
     }
 }

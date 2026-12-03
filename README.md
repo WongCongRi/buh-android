@@ -101,7 +101,25 @@ web Service Worker. This needs a small `server.ts` patch, the FCM API, and one I
 [docs/native-fcm-setup.md](docs/native-fcm-setup.md). Settings → Notifications → "Reminders from other
 devices" shows the status. **Test** asks the server to push to this phone. Tap the row for the push log:
 this phone's last registration result, the last push it received, the server's upcoming reminders for
-your account, and the server's push events.
+your account, and a merged notification log (server + this phone + app) with All / Issues / Server /
+Device / App filters and Clear. When a reminder is snoozed or done on one device, the server tells your
+other phones to remove the same notification (`type: "dismiss"` push). This needs the updated
+`server.ts` (`notifyNativeDismiss`) to be deployed.
+
+**Reminder alert cards:** while buh. is open, a fired reminder also shows as a card at the top of the
+app (up to 3) with Snooze 10m / Done; tap the card to open the task.
+
+**Banner slot:** one banner at a time: "Offline · Saved locally" first, then the Google reconnect banner.
+
+**Search highlight:** a task or note opened from search scrolls into view and is tinted for 4.5s.
+
+**Accent colour:** presets, a custom `#RRGGBB` field, and your last 5 custom colours.
+
+**Create a note from elsewhere:** Assistant "create a note" (`CREATE_NOTE`) and Share → buh. (plain
+text) open a new note holding the text.
+
+**In-app updates:** builds installed from Google Play download updates in the background (flexible
+flow) and install the next time buh. leaves the screen. Sideloaded CI builds skip this.
 
 **Completed-task history & TickTick export (added):** Settings → Capture & Display → "Completed tasks
 history" hides completed tasks older than the chosen limit (1m / 3m / 6m / 1y / All, or any years +

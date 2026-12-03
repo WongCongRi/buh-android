@@ -196,6 +196,8 @@ object Push {
 
     /** The last registration result on this phone, e.g. why it couldn't register. */
     fun note(context: Context, text: String) {
+        val bad = text.startsWith("Couldn't") || text.contains("refused") || text.contains("couldn't send")
+        DeviceLog.add(context, text, level = if (bad) "error" else "info", source = "app")
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_NOTE, text).putLong(KEY_NOTE_AT, System.currentTimeMillis()).apply()
     }
@@ -207,6 +209,7 @@ object Push {
     }
 
     internal fun notePushReceived(context: Context, what: String) {
+        DeviceLog.add(context, "Push received", what)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_LAST_PUSH, what).putLong(KEY_LAST_PUSH_AT, System.currentTimeMillis()).apply()
     }
@@ -385,7 +388,19 @@ class BuhMessagingService : FirebaseMessagingService() {
                         .putExtra(EXTRA_TRIGGER, trigger)
                         .putExtra(EXTRA_TITLE, d["title"] ?: "Task reminder")
                         .putExtra(EXTRA_BODY, d["body"].orEmpty())
-                        .putExtra(EXTRA_SILENT, silent),
+                        .putExtra(EXTRA_SILENT, silent)
+                        .putExtra(EXTRA_VIA, "push"),
+                )
+            }
+            "dismiss" -> {
+                // Snooze / Done on another device (server-native-fcm patch, /api/push/dismiss fan-out).
+                val taskId = d["taskId"] ?: return
+                val reminderId = d["reminderId"].orEmpty()
+                ReminderReceiver().onReceive(
+                    this,
+                    Intent(this, ReminderReceiver::class.java).setAction(ACTION_REMOTE_DISMISS)
+                        .putExtra(EXTRA_TASK, taskId).putExtra(EXTRA_REMINDER, reminderId)
+                        .putExtra(EXTRA_TAG, ReminderSchedule.tag(taskId, reminderId)),
                 )
             }
             "test" -> {

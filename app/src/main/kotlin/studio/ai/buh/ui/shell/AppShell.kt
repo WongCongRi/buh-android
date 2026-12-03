@@ -155,7 +155,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
                 ) { Icon(Lucide.Search, "Search tasks and notes", Modifier.size(18.dp), tint = c.text600) }
             }
             Hairline()
-            GoogleReconnectBanner(state, vm)
+            BannerSlot(state, vm)
             if (showBar) QuickCaptureBar(state, vm)
 
             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -210,6 +210,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
         QuickAddSheet(state, inner, vm)
         SearchOverlay(state, vm)
         GoogleDeleteDialog(state, vm)
+        ReminderAlertCards(state, vm, Modifier.align(Alignment.TopCenter).padding(top = 56.dp))
         ToastHost(state.toast, bottomOffset = if (inner) 16.dp else 70.dp, onUndo = if (state.toastUndo) vm::undoToast else null)
     }
 }

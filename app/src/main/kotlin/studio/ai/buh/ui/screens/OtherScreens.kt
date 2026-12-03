@@ -152,6 +152,7 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                                 Box(m.plainClickable { vm.setAccent(p.hex) })
                             }
                         }
+                        AccentCustomRow(state, vm)
                     }
                     Hairline()
                     SettingRow("Hinge-aware split", "Wider gutter between panes") {
@@ -185,6 +186,39 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 appearance()
                 notifications()
+            }
+        }
+    }
+}
+
+/** SettingsScreen.tsx accent picker: a custom hex field plus the last 5 colours used (recentColors). */
+@Composable
+private fun AccentCustomRow(state: UiState, vm: BuhViewModel) {
+    val c = Buh.colors
+    val current = AccentColors.normalizeHex(state.decisions.accentColor)
+    var hex by rememberSaveable(current) { mutableStateOf(current) }
+    val valid = AccentColors.isValidHex(hex)
+    val applyHex: () -> Unit = { if (valid) vm.setAccent(hex) }
+    val presets = AccentColors.PRESETS.map { AccentColors.normalizeHex(it.hex) }.toSet()
+    val recents = state.recentColors.map { AccentColors.normalizeHex(it) }.filter { it !in presets }.distinct().take(5)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val preview = if (valid) AccentColors.hexToRgb(hex) else AccentColors.hexToRgb(current)
+            Box(Modifier.size(24.dp).clip(CircleShape).background(Color(preview.r, preview.g, preview.b)).border(1.dp, c.cardBorder, CircleShape))
+            Spacer(Modifier.width(8.dp))
+            NameField(hex, { hex = it.take(7) }, "#RRGGBB", Modifier.width(104.dp), applyHex)
+            Spacer(Modifier.width(6.dp))
+            Chip("Apply", if (valid && AccentColors.normalizeHex(hex) != current) ChipTone.AccentSoft else ChipTone.Subtle, applyHex, size = 12.5f,
+                padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
+        }
+        if (recents.isNotEmpty()) {
+            Row(Modifier.padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (r in recents) {
+                    val rgb = AccentColors.hexToRgb(r)
+                    var m = Modifier.size(22.dp).clip(CircleShape).background(Color(rgb.r, rgb.g, rgb.b))
+                    if (r == current) m = m.border(2.dp, c.text900, CircleShape)
+                    Box(m.plainClickable { vm.setAccent(r) })
+                }
             }
         }
     }
@@ -772,23 +806,67 @@ private fun PushRow(state: UiState) {
                             style = small,
                         )
                         for (u in d.upcoming) Text("  ${clock(u.triggerAtMs)} · ${u.title}", style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (d.logs.isNotEmpty()) {
-                            Spacer(Modifier.size(4.dp))
-                            Hairline()
-                            Spacer(Modifier.size(4.dp))
-                            for (l in d.logs) {
-                                Text(
-                                    "${clock(l.ts)} · ${l.message}" + (l.detail?.let { " · $it" } ?: ""),
-                                    style = bodyStyle(11.5f, if (l.level == "error") c.danger else c.text500, leading = Leading.SNUG, family = studio.ai.buh.ui.theme.BuhFonts.mono),
-                                )
-                            }
-                        }
                     },
                     onFailure = { e ->
                         Text("Couldn't load the server log: ${(e as? studio.ai.buh.notify.Push.HttpFailure)?.let { "HTTP ${it.status} ${it.body}" } ?: e.message}", style = bodyStyle(12.5f, c.danger, leading = Leading.SNUG))
                     },
                 )
             }
+            val serverLogs = diag?.getOrNull()?.logs.orEmpty().map { LogRow(it.ts, it.level, "server", it.message, it.detail) }
+            val deviceLogs = remember(refresh, expanded) { studio.ai.buh.notify.DeviceLog.load(context) }
+                .map { LogRow(it.ts, it.level, it.source, it.message, it.detail) }
+            NotificationLog((serverLogs + deviceLogs).sortedByDescending { it.ts }, ::clock) {
+                studio.ai.buh.notify.DeviceLog.clear(context)
+                refresh++
+            }
         }
+    }
+}
+
+private data class LogRow(val ts: Long, val level: String, val source: String, val message: String, val detail: String?)
+
+private enum class LogFilter(val label: String) { All("All"), Issues("Issues"), Server("Server"), Device("Device"), App("App") }
+
+/** Web "Notification debug logs": server + this phone's log merged, newest first, with the web's filters. */
+@Composable
+private fun NotificationLog(rows: List<LogRow>, clock: (Long) -> String, onClear: () -> Unit) {
+    val c = Buh.colors
+    var filter by rememberSaveable { mutableStateOf(LogFilter.All) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val shown = rows.filter {
+        when (filter) {
+            LogFilter.All -> true
+            LogFilter.Issues -> it.level == "error" || it.level == "warn"
+            LogFilter.Server -> it.source == "server"
+            LogFilter.Device -> it.source == "device"
+            LogFilter.App -> it.source == "app"
+        }
+    }
+    val pad = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+    Spacer(Modifier.size(4.dp))
+    Hairline()
+    Spacer(Modifier.size(6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (f in LogFilter.entries) Chip(f.label, if (filter == f) ChipTone.Accent else ChipTone.Subtle, { filter = f }, size = 12f, padding = pad)
+        Chip("Clear", ChipTone.Subtle, onClear, size = 12f, padding = pad)
+    }
+    Spacer(Modifier.size(4.dp))
+    if (shown.isEmpty()) {
+        Text("No log entries", style = bodyStyle(12.5f, c.text400, leading = Leading.SNUG))
+        return
+    }
+    val mono = studio.ai.buh.ui.theme.BuhFonts.mono
+    for (l in if (showAll) shown else shown.take(25)) {
+        Text(
+            "${clock(l.ts)} · ${l.source} · ${l.message}" + (l.detail?.let { " · $it" } ?: ""),
+            style = bodyStyle(
+                11.5f,
+                when (l.level) { "error" -> c.danger; "warn" -> Color(0xFFD97706); else -> c.text500 },
+                leading = Leading.SNUG, family = mono,
+            ),
+        )
+    }
+    if (!showAll && shown.size > 25) {
+        Chip("Show all ${shown.size}", ChipTone.Subtle, { showAll = true }, size = 12f, padding = pad)
     }
 }

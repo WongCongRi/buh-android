@@ -155,6 +155,16 @@ const val EXTRA_TRIGGER = "triggerAtMs"
 const val EXTRA_TITLE = "title"
 const val EXTRA_BODY = "body"
 const val EXTRA_SILENT = "silent"
+/** "alarm" (this phone) or "push" (the buh. server), for the device log. */
+const val EXTRA_VIA = "via"
+const val ACTION_REMOTE_DISMISS = "studio.ai.buh.REMINDER_REMOTE_DISMISS"
+
+/** Tags of this task's reminder notifications currently in the shade. */
+fun activeTagsFor(context: Context, taskId: String): List<String> {
+    val prefix = "buh-reminder-$taskId-"
+    return context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+        .mapNotNull { it.tag }.filter { it.startsWith(prefix) }
+}
 
 /**
  * Arms one exact alarm per upcoming reminder (soonest 100), cancelling alarms that are no longer
@@ -203,6 +213,14 @@ object ReminderScheduler {
             stale.toIntOrNull()?.let { am.cancel(alarmIntent(context, it)) }
         }
         prefs.edit().putStringSet("codes", codes).apply()
+        if (codes != previous) {
+            DeviceLog.add(
+                context,
+                "Alarms armed: ${codes.size}" + if (!exact && codes.isNotEmpty()) " (inexact: exact alarms not allowed)" else "",
+                upcoming.firstOrNull()?.let { "next ${Instant.ofEpochMilli(it.triggerAtMs)}" },
+                level = if (!exact && codes.isNotEmpty()) "warn" else "info",
+            )
+        }
     }
 
     /** Reschedule from the saved snapshot (boot, time change, or after a notification action with the app closed). */
@@ -224,7 +242,16 @@ class ReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_FIRE -> {
                 val trigger = intent.getLongExtra(EXTRA_TRIGGER, now)
-                if (ReminderSchedule.isBlocked(fired.load(now), taskId, reminderId, trigger)) return
+                val via = intent.getStringExtra(EXTRA_VIA) ?: "alarm"
+                if (ReminderSchedule.isBlocked(fired.load(now), taskId, reminderId, trigger)) {
+                    DeviceLog.add(context, "Reminder deduped ($via)", "already shown · $taskId:$reminderId")
+                    return
+                }
+                if (!Notifications.canPost(context)) {
+                    DeviceLog.add(context, "Reminder not shown: notifications are blocked", "$via · $taskId:$reminderId", level = "error")
+                } else {
+                    DeviceLog.add(context, "Reminder fired ($via)", "$taskId:$reminderId")
+                }
                 Notifications.post(
                     context,
                     ReminderSchedule.Scheduled(
@@ -239,6 +266,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 deliver(context, ReminderEvent.Fired(taskId, reminderId, now))
             }
             ACTION_SNOOZE -> {
+                DeviceLog.add(context, "Snooze 10m tapped", "$taskId:$reminderId")
                 Notifications.cancel(context, tag)
                 fired.mark(ReminderSchedule.pairKey(taskId, reminderId), nowMs = now)
                 val trigger = intent.getLongExtra(EXTRA_TRIGGER, now)
@@ -252,10 +280,18 @@ class ReminderReceiver : BroadcastReceiver() {
                 deliver(context, ReminderEvent.Snooze(taskId, reminderId, now))
             }
             ACTION_DONE -> {
+                DeviceLog.add(context, "Done tapped", "$taskId:$reminderId")
                 Notifications.cancel(context, tag)
                 fired.mark(ReminderSchedule.pairKey(taskId, reminderId), nowMs = now)
                 Push.reportDone(context, taskId, reminderId, intent.getLongExtra(EXTRA_TRIGGER, now))
                 deliver(context, ReminderEvent.Done(taskId, reminderId, now))
+            }
+            ACTION_REMOTE_DISMISS -> {
+                // Snooze / Done on another device: close this copy and don't fire it here again.
+                val tags = if (reminderId.isNotEmpty()) listOf(tag) else activeTagsFor(context, taskId)
+                tags.forEach { Notifications.cancel(context, it) }
+                if (reminderId.isNotEmpty()) fired.mark(ReminderSchedule.pairKey(taskId, reminderId), nowMs = now)
+                DeviceLog.add(context, "Closed by another device", "${tags.size} notification(s) · $taskId")
             }
         }
     }

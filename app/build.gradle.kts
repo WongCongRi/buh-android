@@ -123,4 +123,5 @@ dependencies {
     // Lookup: web images and video thumbnails.
     implementation(libs.coil.compose)
     implementation(libs.androidx.window)
+    implementation(libs.play.app.update)
 }

@@ -45,6 +45,7 @@ import studio.ai.buh.ui.components.RowsCard
 import studio.ai.buh.ui.components.TaskRow
 import studio.ai.buh.ui.components.plainClickable
 import studio.ai.buh.ui.components.rememberCelebratingIds
+import studio.ai.buh.ui.components.searchHighlight
 import studio.ai.buh.ui.components.sortWithCompletionHold
 import studio.ai.buh.ui.icons.Lucide
 import studio.ai.buh.ui.theme.Buh
@@ -76,6 +77,21 @@ fun sendToGoogleAction(state: UiState, task: TaskItem, actions: TaskActions): ((
 fun TasksScreen(state: UiState, inner: Boolean, today: LocalDate, actions: TaskActions) {
     var filter by rememberSaveable { mutableStateOf(TaskFilter.All) }
     var listFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    // A task opened from search but hidden by the current filter: switch back to All so it shows.
+    androidx.compose.runtime.LaunchedEffect(state.highlightId) {
+        val hit = state.highlightId?.let { id -> state.visibleTasks.firstOrNull { it.id == id } } ?: return@LaunchedEffect
+        val shown = (listFilter == null || hit.category == listFilter) && when (filter) {
+            TaskFilter.Today -> !hit.isInbox && hit.dateKey == state.todayKey
+            TaskFilter.Inbox -> hit.isInbox
+            TaskFilter.High -> hit.priority == TaskPriority.High
+            TaskFilter.Done -> hit.completed
+            TaskFilter.All -> true
+        }
+        if (!shown) {
+            filter = TaskFilter.All
+            listFilter = null
+        }
+    }
     val celebrating = rememberCelebratingIds(state.tasks)
     val timeFormat = state.settings.timeFormat ?: studio.ai.buh.model.TimeFormat.H24
 
@@ -212,15 +228,17 @@ private fun TaskListColumn(
                 }
             },
         ) { task ->
-            TaskRow(
-                task = task,
-                selected = task.id == selectedId,
-                celebrating = task.id in celebrating,
-                timeFormat = timeFormat,
-                today = today,
-                onToggle = { actions.onToggle(task.id) },
-                onOpen = { actions.onSelect(task.id) },
-            )
+            Box(Modifier.searchHighlight(task.id == state.highlightId)) {
+                TaskRow(
+                    task = task,
+                    selected = task.id == selectedId,
+                    celebrating = task.id in celebrating,
+                    timeFormat = timeFormat,
+                    today = today,
+                    onToggle = { actions.onToggle(task.id) },
+                    onOpen = { actions.onSelect(task.id) },
+                )
+            }
         }
     }
 }

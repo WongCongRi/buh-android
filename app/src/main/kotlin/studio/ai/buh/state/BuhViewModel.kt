@@ -125,6 +125,10 @@ data class UiState(
     val online: Boolean = true,
     /** The toast offers Undo (deleted/cleared Lookup chats). */
     val toastUndo: Boolean = false,
+    /** In-app reminder cards (FoldDeviceFrame activeReminderAlerts), newest first, at most 3. */
+    val reminderAlerts: List<ReminderAlert> = emptyList(),
+    /** Global search result to highlight (4.5s) in its list. */
+    val highlightId: String? = null,
 ) {
     /**
      * App.tsx visibleTasks: tasks minus completed ones older than the completed-history limit. Lists,
@@ -140,6 +144,8 @@ data class UiState(
     val visibleTasks: List<TaskItem> get() = history.visible
     val hiddenCompletedCount: Int get() = history.hiddenCount
 }
+
+data class ReminderAlert(val id: String, val taskId: String, val reminderId: String, val title: String, val label: String)
 
 enum class GoogleItemKind { Task, Event }
 
@@ -498,12 +504,24 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     private fun onReminderEvent(event: ReminderEvent) {
         when (event) {
             is ReminderEvent.Fired -> _state.update { s ->
-                s.copy(tasks = ReminderSchedule.markFired(s.tasks, event.taskId, event.reminderId, event.atMs))
+                // activeReminderAlerts: an in-app card (newest first, at most 3) while the app is open.
+                val task = s.tasks.firstOrNull { it.id == event.taskId }
+                val alerts = if (task == null) s.reminderAlerts else {
+                    val time = studio.ai.buh.logic.TimeFormats.formatTimeDisplay(task.timeLabel, s.settings.timeFormat ?: TimeFormat.H24)
+                    val alert = ReminderAlert(
+                        id = "${event.taskId}:${event.reminderId}",
+                        taskId = task.id, reminderId = event.reminderId, title = task.title.ifEmpty { "Task reminder" },
+                        label = listOf(time, task.category).filter { it.isNotBlank() }.joinToString(" · "),
+                    )
+                    (listOf(alert) + s.reminderAlerts.filterNot { it.id == alert.id }).take(3)
+                }
+                s.copy(tasks = ReminderSchedule.markFired(s.tasks, event.taskId, event.reminderId, event.atMs), reminderAlerts = alerts)
             }
             is ReminderEvent.Snooze -> {
                 val title = _state.value.tasks.firstOrNull { it.id == event.taskId }?.title
                 _state.update { s ->
                     s.copy(
+                        reminderAlerts = s.reminderAlerts.filterNot { it.taskId == event.taskId },
                         tasks = ReminderSchedule.snooze(
                             s.tasks, event.taskId, event.reminderId, event.atMs, ReminderSchedule.snoozedReminder(event.atMs),
                         ),
@@ -525,7 +543,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
                             "Marked \"${title.ifEmpty { "Task" }}\" done"
                         }
                     }
-                    s.copy(tasks = result.tasks)
+                    s.copy(tasks = result.tasks, reminderAlerts = s.reminderAlerts.filterNot { it.taskId == event.taskId })
                 }
                 message?.let { flashToast(it) }
             }
@@ -538,6 +556,27 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             delay(millis)
             _state.update { if (it.toast == message) it.copy(toast = null) else it }
         }
+    }
+
+    fun dismissReminderAlert(id: String) = _state.update { s -> s.copy(reminderAlerts = s.reminderAlerts.filterNot { it.id == id }) }
+
+    /** Snooze 10m / Done on an in-app card: the same path as the notification's actions (incl. other devices). */
+    fun reminderAlertAction(alert: ReminderAlert, done: Boolean) {
+        dismissReminderAlert(alert.id)
+        val app = getApplication<Application>()
+        app.sendBroadcast(
+            android.content.Intent(app, studio.ai.buh.notify.ReminderReceiver::class.java)
+                .setAction(if (done) studio.ai.buh.notify.ACTION_DONE else studio.ai.buh.notify.ACTION_SNOOZE)
+                .putExtra(studio.ai.buh.notify.EXTRA_TASK, alert.taskId)
+                .putExtra(studio.ai.buh.notify.EXTRA_REMINDER, alert.reminderId)
+                .putExtra(studio.ai.buh.notify.EXTRA_TAG, ReminderSchedule.tag(alert.taskId, alert.reminderId))
+                .putExtra(studio.ai.buh.notify.EXTRA_TITLE, alert.title),
+        )
+    }
+
+    fun openReminderAlert(alert: ReminderAlert) {
+        dismissReminderAlert(alert.id)
+        openTask(alert.taskId)
     }
 
     /** Notification tap → open the task. */
@@ -774,13 +813,24 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Search -------------------------------------------------------------------------
 
-    fun openTaskFromSearch(id: String) = _state.update {
-        it.copy(activeScreen = ScreenId.Tasks, selectedTaskId = id, searchOpen = false, quickAddOpen = false)
+    fun openTaskFromSearch(id: String) {
+        _state.update { it.copy(activeScreen = ScreenId.Tasks, selectedTaskId = id, searchOpen = false, quickAddOpen = false) }
+        highlight(id)
     }
 
     fun openNoteFromSearch(id: String) {
         openNote(id, returnTo = null)
         _state.update { it.copy(searchOpen = false, quickAddOpen = false) }
+        highlight(id)
+    }
+
+    /** GlobalSearchModal: the opened result is scrolled into view and highlighted for 4.5s. */
+    private fun highlight(id: String) {
+        _state.update { it.copy(highlightId = id) }
+        viewModelScope.launch {
+            delay(4500)
+            _state.update { if (it.highlightId == id) it.copy(highlightId = null) else it }
+        }
     }
 
     // ---- Notes ------------------------------------------------------------------------------
@@ -815,6 +865,25 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** handleCreateNote: `n-${Date.now()}`, prepended, sortOrder below the current minimum, one empty paragraph. */
+    /** Assistant "create a note" / share-to-buh. (CREATE_NOTE, SEND text/plain): a new note holding the text. */
+    fun createNoteFromText(title: String?, text: String?) {
+        createNote(null)
+        val t = title?.trim().orEmpty().take(200)
+        val body = text?.trim().orEmpty()
+        if (t.isEmpty() && body.isEmpty()) return
+        _state.update { s ->
+            val id = s.selectedNoteId ?: return@update s
+            val stamp = System.currentTimeMillis()
+            val blocks = body.split(Regex("\\n{2,}")).filter { it.isNotBlank() }.mapIndexed { i, p ->
+                NoteBlock("b-$stamp-${i + 1}", NoteBlockType.Paragraph, p.trim())
+            }.ifEmpty { listOf(NoteBlock("b-$stamp-1", NoteBlockType.Paragraph, "")) }
+            s.copy(
+                notes = s.notes.map { if (it.id == id) it.copy(title = t, blocks = blocks) else it },
+                focusTitleNoteId = if (t.isEmpty()) id else null,
+            )
+        }
+    }
+
     fun createNote(folder: String?) = _state.update { s0 ->
         val s = finalizeNote(s0, s0.activeNote?.id)
         val now = System.currentTimeMillis()
