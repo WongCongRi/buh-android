@@ -46,6 +46,7 @@ import studio.ai.buh.ui.theme.BuhColors
 import studio.ai.buh.ui.theme.BuhFonts
 import studio.ai.buh.ui.theme.Leading
 import studio.ai.buh.ui.theme.bodyStyle
+import studio.ai.buh.ui.theme.codeBg
 
 /** LookupMarkdown.tsx: renders a Lookup answer (14.5sp, relaxed leading, accent bullets and links). */
 @Composable
@@ -67,7 +68,7 @@ fun LookupMarkdownView(content: String, modifier: Modifier = Modifier) {
                 }
                 Block.Rule -> Hairline(Modifier.padding(vertical = 4.dp))
                 is Block.Code -> Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.subtle).border(1.dp, c.divider, RoundedCornerShape(8.dp)),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.codeBg).border(1.dp, c.divider, RoundedCornerShape(8.dp)),
                 ) {
                     if (block.lang.isNotEmpty()) {
                         Text(
@@ -153,7 +154,12 @@ private fun inlineText(text: String, c: BuhColors): AnnotatedString = buildAnnot
     fun emit(spans: List<Inline>) {
         for (s in spans) when (s) {
             is Inline.Text -> append(s.text)
-            is Inline.Code -> withStyle(SpanStyle(fontFamily = BuhFonts.mono, fontSize = 12.5.sp, background = c.subtle, color = c.text900)) { append(s.text) }
+            // Hair spaces inside the span pad the chip like the web's px-1.
+            is Inline.Code -> withStyle(SpanStyle(fontFamily = BuhFonts.mono, fontSize = 12.5.sp, background = c.codeBg, color = c.text900)) {
+                append(" ")
+                append(s.text)
+                append(" ")
+            }
             is Inline.Link -> withLink(
                 LinkAnnotation.Url(
                     s.url,

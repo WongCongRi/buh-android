@@ -71,6 +71,10 @@ data class BuhColors(
     val toastBg: Color,
 )
 
+/** Markdown code chips and blocks: "bg-stone-200/80 dark:bg-stone-700/75". */
+val BuhColors.codeBg: Color
+    get() = if (isDark) Stone.s700.copy(alpha = 0.75f) else Stone.s200.copy(alpha = 0.8f)
+
 @Immutable
 data class BuhShapes(
     val cardRadius: Dp,

@@ -24,6 +24,7 @@ import studio.ai.buh.logic.MarkdownLive.Segment
 import studio.ai.buh.logic.MarkdownLive.Style
 import studio.ai.buh.ui.theme.BuhColors
 import studio.ai.buh.ui.theme.BuhFonts
+import studio.ai.buh.ui.theme.codeBg
 
 /** getSegmentClassName (MarkdownLiveField) / getPreviewTokenClass (MarkdownPreviewText). */
 private fun segmentStyle(seg: Segment, kind: LineKind, c: BuhColors, preview: Boolean): SpanStyle? {
@@ -38,7 +39,7 @@ private fun segmentStyle(seg: Segment, kind: LineKind, c: BuhColors, preview: Bo
     val m = seg.marks ?: return null
     var s = SpanStyle()
     if (m.code) {
-        s = s.merge(SpanStyle(fontFamily = BuhFonts.mono, fontSize = 0.9.em, background = c.subtle))
+        s = s.merge(SpanStyle(fontFamily = BuhFonts.mono, fontSize = 0.9.em, background = c.codeBg))
         if (!m.bold && !m.link && !m.strike) s = s.merge(SpanStyle(color = c.text900))
     }
     if (m.bold) {

@@ -192,10 +192,12 @@ object MarkdownLive {
         else -> Style.Plain
     }
 
-    private val HEADING = Regex("^(#{1,3})([ \\t]+)")
+    // Beyond the web's markdownLive.ts: #### – ###### (shown as H3) and indented / "+" bullets, which
+    // Lookup answers saved as notes often contain; otherwise they'd show stray "#" and "*".
+    private val HEADING = Regex("^(#{1,6})([ \\t]+)")
     private val QUOTE = Regex("^(>)([ \\t]+)")
-    private val BULLET = Regex("^([-*])([ \\t]+)")
-    private val ORDERED = Regex("^(\\d+\\.)([ \\t]+)")
+    private val BULLET = Regex("^[ \\t]*([-*+])([ \\t]+)")
+    private val ORDERED = Regex("^[ \\t]*(\\d+[.)])([ \\t]+)")
 
     /** Shown in place of a hidden bullet / quote prefix when [project] is called with glyphs = true. */
     const val BULLET_GLYPH = '•'
@@ -298,7 +300,9 @@ object MarkdownLive {
                         else -> null
                     }
                     if (!show && glyphs && glyph != null) {
-                        push(segs, lineStart, glyph + prefix.substring(1), true, Style.Syntax)
+                        // Same length as the raw prefix: the marker character becomes the glyph.
+                        val markerAt = prefixMatch.groups[1]!!.range.first
+                        push(segs, lineStart, prefix.substring(0, markerAt) + glyph + prefix.substring(markerAt + 1), true, Style.Syntax)
                     } else {
                         push(segs, lineStart, prefix, show, Style.Syntax)
                     }

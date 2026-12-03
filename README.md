@@ -98,10 +98,13 @@ formatted first line.
 **Native push (FCM):** when signed in to buh. Cloud, the phone registers with the buh. server, so
 reminders set on other devices arrive while buh. is closed. Snooze and Done are reported back like the
 web Service Worker. This needs a small `server.ts` patch, the FCM API, and one IAM role; see
-[docs/native-fcm-setup.md](docs/native-fcm-setup.md). Settings → Notifications shows the status.
+[docs/native-fcm-setup.md](docs/native-fcm-setup.md). Settings → Notifications → "Reminders from other
+devices" shows the status. **Test** asks the server to push to this phone. Tap the row for the push log:
+this phone's last registration result, the last push it received, the server's upcoming reminders for
+your account, and the server's push events.
 
 **Not ported yet:**
-- Parts of Settings (completed-task history, notification debug logs, TickTick export).
+- Parts of Settings (completed-task history, TickTick export).
 
 ## Building locally (optional)
 

@@ -1169,6 +1169,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
                 updatedAt = "Created just now",
                 pinned = false,
                 sortOrder = if (minOrder != null) minOrder - 1000 else 1000,
+                // Lookup answers are Markdown, so show them formatted instead of with raw # and *.
+                markdownEnabled = true,
                 blocks = listOf(NoteBlock("b-$now-1", NoteBlockType.Paragraph, body)),
             )
             s.copy(notes = listOf(note) + s.notes, selectedNoteId = id, lookupFeedback = "Saved to Notes")

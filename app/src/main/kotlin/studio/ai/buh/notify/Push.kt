@@ -19,9 +19,16 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import studio.ai.buh.BuildConfig
@@ -112,9 +119,10 @@ object Push {
 
     // ---- HTTP ------------------------------------------------------------------------------------
 
-    class HttpFailure(val status: Int) : IOException("HTTP $status")
+    class HttpFailure(val status: Int, val body: String) : IOException("HTTP $status")
 
-    internal suspend fun post(path: String, body: JsonObject, idToken: String?) = withContext(Dispatchers.IO) {
+    /** POST JSON; returns the response body. Non-2xx throws [HttpFailure] with the server's message. */
+    internal suspend fun post(path: String, body: JsonObject, idToken: String?): String = withContext(Dispatchers.IO) {
         val conn = URL("${BuildConfig.BUH_SERVER_URL}$path").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -125,12 +133,18 @@ object Push {
             if (idToken != null) conn.setRequestProperty("Authorization", "Bearer $idToken")
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val status = conn.responseCode
-            (if (status in 200..299) conn.inputStream else conn.errorStream)?.close()
-            if (status !in 200..299) throw HttpFailure(status)
+            val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
+                ?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            if (status !in 200..299) throw HttpFailure(status, serverError(text))
+            text
         } finally {
             conn.disconnect()
         }
     }
+
+    private fun serverError(text: String): String = runCatching {
+        Json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull() ?: text.take(160)
 
     internal suspend fun idToken(): String? {
         val user = FirebaseAuth.getInstance().currentUser ?: return null
@@ -139,21 +153,141 @@ object Push {
     }
 
     internal suspend fun register(context: Context): Boolean {
-        val id = idToken() ?: return true // signed out: nothing to register
-        val token = FirebaseMessaging.getInstance().token.await()
+        val id = idToken() ?: run {
+            note(context, "Not registered: sign in to buh. Cloud with a verified account")
+            return true // signed out: nothing to register
+        }
+        val token = try {
+            FirebaseMessaging.getInstance().token.await()
+        } catch (e: Exception) {
+            note(context, "Couldn't get a push token from Firebase: ${e.message ?: e.javaClass.simpleName}")
+            throw e
+        }
         val endpoint = PREFIX + token
-        post(
-            "/api/push/subscribe",
-            buildJsonObject {
-                putJsonObject("subscription") {
-                    put("endpoint", endpoint)
-                    putJsonObject("keys") { put("p256dh", "native-fcm"); put("auth", "native-fcm") }
-                }
-            },
-            id,
-        )
+        try {
+            post(
+                "/api/push/subscribe",
+                buildJsonObject {
+                    putJsonObject("subscription") {
+                        put("endpoint", endpoint)
+                        putJsonObject("keys") { put("p256dh", "native-fcm"); put("auth", "native-fcm") }
+                    }
+                },
+                id,
+            )
+        } catch (e: HttpFailure) {
+            note(context, "The buh. server refused this device (HTTP ${e.status}): ${e.body}")
+            throw e
+        } catch (e: Exception) {
+            note(context, "Couldn't reach the buh. server: ${e.message ?: e.javaClass.simpleName}")
+            throw e
+        }
         setRegistered(context, endpoint)
+        note(context, "Registered with the buh. server")
         return true
+    }
+
+    // ---- diagnostics (Settings → Notifications) ---------------------------------------------------
+
+    private const val KEY_NOTE = "note"
+    private const val KEY_NOTE_AT = "noteAt"
+    private const val KEY_LAST_PUSH = "lastPush"
+    private const val KEY_LAST_PUSH_AT = "lastPushAt"
+
+    /** The last registration result on this phone, e.g. why it couldn't register. */
+    fun note(context: Context, text: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_NOTE, text).putLong(KEY_NOTE_AT, System.currentTimeMillis()).apply()
+    }
+
+    fun lastNote(context: Context): Pair<String, Long>? {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val text = p.getString(KEY_NOTE, null) ?: return null
+        return text to p.getLong(KEY_NOTE_AT, 0L)
+    }
+
+    internal fun notePushReceived(context: Context, what: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_PUSH, what).putLong(KEY_LAST_PUSH_AT, System.currentTimeMillis()).apply()
+    }
+
+    fun lastPush(context: Context): Pair<String, Long>? {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val text = p.getString(KEY_LAST_PUSH, null) ?: return null
+        return text to p.getLong(KEY_LAST_PUSH_AT, 0L)
+    }
+
+    data class LogLine(val ts: Long, val level: String, val message: String, val detail: String?)
+    data class Upcoming(val title: String, val triggerAtMs: Long)
+    data class Diagnostics(
+        val ownedDevices: Int,
+        val registeredHere: Boolean,
+        val upcoming: List<Upcoming>,
+        val scheduledCount: Int,
+        val logs: List<LogLine>,
+    )
+
+    /** Registers now (not via WorkManager) so a test or log check reflects the current state. */
+    private suspend fun ensureRegistered(context: Context): String {
+        if (!firebaseReady(context)) throw IllegalStateException("Push isn't available in this build")
+        idToken() ?: throw IllegalStateException("Sign in to buh. Cloud with a verified account first")
+        registeredEndpoint(context)?.let { return it }
+        register(context)
+        return registeredEndpoint(context) ?: throw IllegalStateException("This device isn't registered yet")
+    }
+
+    /** "Test": the server pushes a test message to this phone through FCM. Returns a short result line. */
+    suspend fun sendServerTest(context: Context): String = try {
+        val endpoint = ensureRegistered(context)
+        post(
+            "/api/push/send-test",
+            buildJsonObject {
+                put("subscription", subscriptionJson(endpoint))
+                put("title", "buh. push works")
+                put("body", "Reminders from your other devices will arrive here.")
+            },
+            idToken(),
+        )
+        note(context, "Test push sent by the server")
+        "Sent — it should arrive in a few seconds"
+    } catch (e: HttpFailure) {
+        // 502 = Firebase refused the send (e.g. the server's FCM permission or project doesn't match).
+        val text = "Server couldn't send (HTTP ${e.status}): ${e.body}"
+        note(context, text)
+        if (e.status == 410 || e.status == 404) setRegistered(context, null)
+        text
+    } catch (e: Exception) {
+        e.message ?: e.javaClass.simpleName
+    }
+
+    /** /api/push/logs for this account: devices, upcoming server reminders and recent push events. */
+    suspend fun fetchDiagnostics(context: Context): Result<Diagnostics> = runCatching {
+        val id = idToken() ?: throw IllegalStateException("Sign in to buh. Cloud with a verified account first")
+        val endpoint = registeredEndpoint(context)
+        val text = post("/api/push/logs", buildJsonObject { endpoint?.let { put("endpoint", it) } }, id)
+        val root = Json.parseToJsonElement(text).jsonObject
+        val d = root["diagnostics"]?.jsonObject
+        val upcoming = d?.get("nextScheduled")?.jsonArray.orEmpty().mapNotNull { el ->
+            val o = el.jsonObject
+            val at = o["triggerAtMs"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            Upcoming(o["title"]?.jsonPrimitive?.contentOrNull ?: "Task reminder", at)
+        }
+        val logs = root["logs"]?.jsonArray.orEmpty().mapNotNull { el ->
+            val o = el.jsonObject
+            LogLine(
+                o["ts"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
+                o["level"]?.jsonPrimitive?.contentOrNull ?: "info",
+                o["message"]?.jsonPrimitive?.contentOrNull ?: "",
+                o["detail"]?.jsonPrimitive?.contentOrNull,
+            )
+        }.sortedByDescending { it.ts }.take(30)
+        Diagnostics(
+            ownedDevices = d?.get("ownedDeviceCount")?.jsonPrimitive?.intOrNull ?: 0,
+            registeredHere = endpoint != null,
+            upcoming = upcoming,
+            scheduledCount = d?.get("scheduledCount")?.jsonPrimitive?.intOrNull ?: upcoming.size,
+            logs = logs,
+        )
     }
 
     internal fun subscriptionJson(endpoint: String) = buildJsonObject {
@@ -232,6 +366,7 @@ class BuhMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val d = message.data
+        Push.notePushReceived(this, if (d["type"] == "test") "Test push" else d["title"] ?: "Reminder")
         val saved = AppStore(snapshotFile(this)).load()
         val settings = saved?.settings
         val silent = settings?.let { !it.reminderSound } ?: (d["silent"] == "true")
@@ -271,7 +406,7 @@ class BuhMessagingService : FirebaseMessagingService() {
 /** Used by Settings to describe the push state without touching Firebase. */
 fun pushStatusLabel(context: Context, signedIn: Boolean): String = when {
     !Push.available -> "Not available in this build"
-    !signedIn -> "Sign in to buh. Cloud to get reminders from your other devices"
-    Push.registeredEndpoint(context) != null -> "On — reminders from your other devices arrive even when buh. is closed"
-    else -> "Registering this device…"
+    !signedIn -> "Sign in to buh. Cloud to get them here"
+    Push.registeredEndpoint(context) != null -> "On · arrive even when buh. is closed"
+    else -> Push.lastNote(context)?.first ?: "Registering this device…"
 }

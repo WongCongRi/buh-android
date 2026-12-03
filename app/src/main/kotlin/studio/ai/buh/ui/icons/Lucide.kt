@@ -145,8 +145,15 @@ object Lucide {
     val Code2 = build("Code2", listOf("m18 16 4-4-4-4", "m6 8-4 4 4 4", "m14.5 4-5 16"))
 }
 
-/** The app's own "b." mark (public/icon.svg, same paths as the launcher/status icons), filled so it can be tinted. */
-val BuhMark: ImageVector = ImageVector.Builder("BuhMark", 24.dp, 24.dp, 512f, 512f).apply {
+/**
+ * The app's own "b." mark (public/icon.svg, same paths as the launcher/status icons), filled so it can be
+ * tinted. The viewport is cropped to the glyph (x 46–466, y 67–445 of the 512 icon), so a size sets the
+ * glyph's real height — the Lookup tab sizes it to match the other tabs' icon + label.
+ */
+const val BUH_MARK_ASPECT = 420f / 378f
+
+val BuhMark: ImageVector = ImageVector.Builder("BuhMark", (20 * BUH_MARK_ASPECT).dp, 20.dp, 420f, 378f).apply {
+    addGroup(translationX = -46f, translationY = -67f)
     addPath(
         pathData = addPathNodes(
             "M 46 296.16 V 116.03 A 49.07 48.91 0 0 1 144.15 116.03 V 171.17 C 161.31 159.97 189.74 150.96 215.52 150.96 " +
@@ -160,4 +167,5 @@ val BuhMark: ImageVector = ImageVector.Builder("BuhMark", 24.dp, 24.dp, 512f, 51
         pathData = addPathNodes("M 368.98 397.16 A 48.51 47.72 0 1 0 466 397.16 A 48.51 47.72 0 1 0 368.98 397.16 Z"),
         fill = SolidColor(Color.Black),
     )
+    clearGroup()
 }.build()

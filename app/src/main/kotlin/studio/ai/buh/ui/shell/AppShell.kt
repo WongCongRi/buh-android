@@ -225,7 +225,9 @@ private fun RailItem(tab: Tab, active: Boolean, onClick: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (tab.iconLarge) {
-            Icon(studio.ai.buh.ui.icons.BuhMark, tab.label, Modifier.size(24.dp), tint = c.text900)
+            // Same colour as the other tabs; as tall as their icon (19dp) + gap (2dp) + label line (~12dp).
+            val h = 33f
+            Icon(studio.ai.buh.ui.icons.BuhMark, tab.label, Modifier.size((h * studio.ai.buh.ui.icons.BUH_MARK_ASPECT).dp, h.dp), tint = fg)
         } else {
             Icon(tab.icon, tab.label, Modifier.size(19.dp), tint = fg)
             Text(tab.label, style = bodyStyle(10f, fg, FontWeight.Medium, Leading.TIGHT), maxLines = 1)
@@ -243,7 +245,9 @@ private fun BottomItem(tab: Tab, active: Boolean, modifier: Modifier, onClick: (
         verticalArrangement = Arrangement.Center,
     ) {
         if (tab.iconLarge) {
-            Icon(studio.ai.buh.ui.icons.BuhMark, tab.label, Modifier.size(26.dp), tint = c.text900)
+            // Same colour as the other tabs; as tall as their icon (22dp) + gap (4dp) + label line (~11dp).
+            val h = 37f
+            Icon(studio.ai.buh.ui.icons.BuhMark, tab.label, Modifier.size((h * studio.ai.buh.ui.icons.BUH_MARK_ASPECT).dp, h.dp), tint = fg)
         } else {
             Icon(tab.icon, tab.label, Modifier.size(22.dp), tint = fg)
             Text(tab.label, style = bodyStyle(11f, fg, FontWeight.Medium, Leading.NONE), maxLines = 1, modifier = Modifier.padding(top = 4.dp))

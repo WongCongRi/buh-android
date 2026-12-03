@@ -17,7 +17,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -76,15 +79,6 @@ import studio.ai.buh.ui.theme.bodyStyle
 import studio.ai.buh.ui.theme.headingStyle
 
 @Composable
-private fun NotPortedYet(title: String, body: String) {
-    val c = Buh.colors
-    Column(Modifier.fillMaxWidth().buhCard().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = bodyStyle(14.5f, c.text700, FontWeight.Medium))
-        Text(body, style = bodyStyle(13f, c.text400))
-    }
-}
-
-@Composable
 private fun SettingRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
     val c = Buh.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -121,60 +115,48 @@ private fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
     val c = Buh.colors
+    // Condensed: one card per section, one-line subtitles, accent swatches under their own title.
     val appearance: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             OrganizationSection(state, vm)
-            Spacer(Modifier.size(8.dp))
-            SectionLabel("Tasks & Capture")
-            Column(Modifier.fillMaxWidth().buhCard()) {
-                SettingRow("Natural language parse", "Highlight and extract times and lists while typing") {
-                    Toggle(state.settings.nlpQuickParse) { vm.setNlpQuickParse(it) }
-                }
-            }
-            Spacer(Modifier.size(8.dp))
-            SectionLabel("Appearance & Display")
-            Column(Modifier.fillMaxWidth().buhCard()) {
-                SettingRow("Theme mode", if (state.isDark) "Dark evening comfort" else "Light daylight clarity") {
-                    Chip(if (state.isDark) "Dark" else "Light", ChipTone.Subtle, { vm.setDark(!state.isDark) }, size = 13f,
-                        padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
-                }
-                Hairline()
-                val fmt = state.settings.timeFormat ?: TimeFormat.H24
-                SettingRow("Time format", if (fmt == TimeFormat.H24) "24-hour clock (14:30)" else "12-hour clock (2:30 PM)") {
-                    Row(Modifier.clip(Buh.shapes.button).background(c.subtle).padding(2.dp)) {
-                        Chip("24h", if (fmt == TimeFormat.H24) ChipTone.Accent else ChipTone.Subtle, { vm.setTimeFormat(TimeFormat.H24) }, size = 13f)
-                        Chip("12h", if (fmt == TimeFormat.H12) ChipTone.Accent else ChipTone.Subtle, { vm.setTimeFormat(TimeFormat.H12) }, size = 13f)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel("Capture & Display")
+                Column(Modifier.fillMaxWidth().buhCard()) {
+                    SettingRow("Natural language parse", "Pick out times and lists as you type") {
+                        Toggle(state.settings.nlpQuickParse) { vm.setNlpQuickParse(it) }
+                    }
+                    Hairline()
+                    SettingRow("Theme mode", if (state.isDark) "Dark evening comfort" else "Light daylight clarity") {
+                        Chip(if (state.isDark) "Dark" else "Light", ChipTone.Subtle, { vm.setDark(!state.isDark) }, size = 13f,
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+                    }
+                    Hairline()
+                    val fmt = state.settings.timeFormat ?: TimeFormat.H24
+                    SettingRow("Time format", if (fmt == TimeFormat.H24) "24-hour clock (14:30)" else "12-hour clock (2:30 PM)") {
+                        Row(Modifier.clip(Buh.shapes.button).background(c.subtle).padding(2.dp)) {
+                            Chip("24h", if (fmt == TimeFormat.H24) ChipTone.Accent else ChipTone.Subtle, { vm.setTimeFormat(TimeFormat.H24) }, size = 13f)
+                            Chip("12h", if (fmt == TimeFormat.H12) ChipTone.Accent else ChipTone.Subtle, { vm.setTimeFormat(TimeFormat.H12) }, size = 13f)
+                        }
+                    }
+                    Hairline()
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Accent colour", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (p in AccentColors.PRESETS) {
+                                val rgb = AccentColors.hexToRgb(p.hex)
+                                val selected = AccentColors.normalizeHex(state.decisions.accentColor) == p.hex
+                                var m = Modifier.size(32.dp).clip(CircleShape).background(Color(rgb.r, rgb.g, rgb.b))
+                                if (selected) m = m.border(2.dp, c.text900, CircleShape)
+                                Box(m.plainClickable { vm.setAccent(p.hex) })
+                            }
+                        }
+                    }
+                    Hairline()
+                    SettingRow("Hinge-aware split", "Wider gutter between panes") {
+                        Toggle(state.settings.hingeAwareSplit) { vm.setHingeAwareSplit(it) }
                     }
                 }
-                Hairline()
-                SettingRow("Accent colour", state.decisions.accentColor) {}
-                FlowRow(
-                    Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (p in AccentColors.PRESETS) {
-                        val rgb = AccentColors.hexToRgb(p.hex)
-                        val selected = AccentColors.normalizeHex(state.decisions.accentColor) == p.hex
-                        var m = Modifier.size(32.dp).clip(CircleShape).background(Color(rgb.r, rgb.g, rgb.b))
-                        if (selected) m = m.border(2.dp, c.text900, CircleShape)
-                        Box(m.plainClickable { vm.setAccent(p.hex) })
-                    }
-                }
-                Hairline()
-                SettingRow("Hinge-aware two-pane split", "Wider gutter between panes when unfolded") {
-                    Toggle(state.settings.hingeAwareSplit) { vm.setHingeAwareSplit(it) }
-                }
             }
-        }
-    }
-    val pending: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionLabel("Coming next")
-            NotPortedYet(
-                "Not ported yet",
-                "Completed-task history, notification debug logs, and TickTick export.",
-            )
         }
     }
     val notifications: @Composable () -> Unit = {
@@ -196,14 +178,12 @@ fun SettingsScreen(state: UiState, inner: Boolean, vm: BuhViewModel) {
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     notifications()
-                    pending()
                 }
             }
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 appearance()
                 notifications()
-                pending()
             }
         }
     }
@@ -218,7 +198,7 @@ private fun SyncSection(state: UiState, vm: BuhViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("Sync & Backup")
         Column(Modifier.fillMaxWidth().buhCard()) {
-            SettingRow("buh. Cloud Sync", "Sign in with Google below to sync tasks, notes, blocks & settings automatically") {
+            SettingRow("buh. Cloud Sync", "Tasks, notes, blocks & settings") {
                 Toggle(state.settings.buhCloudSync != false) { vm.setCloudSyncEnabled(it) }
             }
             Hairline()
@@ -285,7 +265,7 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                 // Combined sign-in: the Sync & Backup button above connects Calendar + Tasks too.
                 Text(
                     if (state.cloud.signingIn || g.connecting) "Connecting…"
-                    else "Sign in with Google above. The same sign-in keeps Google Calendar and Google Tasks in sync in the background.",
+                    else "Uses the Google sign-in above",
                     style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 )
@@ -336,19 +316,19 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                     }
                 }
                 Hairline()
-                SettingRow("Google Tasks", "Two-way: edits, completions and deletes sync both ways") {
+                SettingRow("Google Tasks", "Two-way sync") {
                     Toggle(state.settings.googleTasksSync) { vm.setGoogleTasksSync(it) }
                 }
                 Hairline()
-                SettingRow("Google Calendar", "Show your primary calendar beside your schedule blocks") {
+                SettingRow("Google Calendar", "Primary calendar beside your blocks") {
                     Toggle(state.settings.googleCalendarSync) { vm.setGoogleCalendarSync(it) }
                 }
                 Hairline()
-                SettingRow("Notes in Google Drive", "Each note is a Google Doc in a \"buh. Notes\" folder, kept apart from the rest of your Drive") {
+                SettingRow("Notes in Google Drive", "One Doc per note in \"buh. Notes\"") {
                     Toggle(g.driveNotes) { vm.setDriveNotes(it) }
                 }
                 Hairline()
-                SettingRow("Save new items to Google", "New tasks go to Google Tasks and new blocks to Google Calendar") {
+                SettingRow("Save new items to Google", "New tasks and blocks go to Google") {
                     Toggle(g.autoPush) { vm.setGoogleAutoPush(it) }
                 }
                 val localOpen = state.tasks.count { it.source != studio.ai.buh.model.ItemSource.Google && !it.completed }
@@ -362,13 +342,7 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                     }
                 }
                 Hairline()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Stops Calendar & Tasks sync only; Google items are removed from this device, not from Google. Signing out above stops both.",
-                        style = bodyStyle(12f, c.text400, leading = Leading.SNUG),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
+                SettingRow("Stop Google sync", "Nothing is deleted from Google") {
                     Chip("Turn off", ChipTone.Subtle, { vm.disconnectGoogle() }, size = 13f, padding = chipPad)
                 }
             }
@@ -385,6 +359,7 @@ private fun OrganizationSection(state: UiState, vm: BuhViewModel) {
     val folders = state.noteFolders
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("Organization")
+        Column(Modifier.fillMaxWidth().buhCard()) {
         NameListCard(
             title = "Task Lists",
             icon = Lucide.ListIcon,
@@ -398,6 +373,7 @@ private fun OrganizationSection(state: UiState, vm: BuhViewModel) {
             onDelete = vm::deleteList,
             onMove = vm::reorderList,
         )
+        Hairline()
         NameListCard(
             title = "Note Folders",
             icon = Lucide.Folder,
@@ -411,6 +387,7 @@ private fun OrganizationSection(state: UiState, vm: BuhViewModel) {
             onDelete = vm::deleteNoteFolder,
             onMove = vm::reorderNoteFolder,
         )
+        }
     }
 }
 
@@ -444,7 +421,8 @@ private fun NameListCard(
         newName = ""
     }
 
-    Column(Modifier.fillMaxWidth().buhCard()) {
+    // Both lists share the Organization card; each is one collapsible row.
+    Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().plainClickable { expanded = !expanded; editing = null }.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -593,7 +571,7 @@ private fun NotificationsSection(state: UiState, vm: BuhViewModel) {
         Column(Modifier.fillMaxWidth().buhCard()) {
             SettingRow(
                 "System notifications",
-                if (allowed) "Allowed · Reminders show in the Android notification shade" else "Not allowed · Enable to receive reminders",
+                if (allowed) "Allowed" else "Not allowed · needed for reminders",
             ) {
                 if (allowed) {
                     Chip("Send test", ChipTone.AccentSoft, { vm.sendTestNotification() }, size = 13f,
@@ -611,17 +589,17 @@ private fun NotificationsSection(state: UiState, vm: BuhViewModel) {
                 }
             }
             Hairline()
-            SettingRow("Task reminder alerts", "Notify at relative offsets and exact reminder times") {
+            SettingRow("Task reminder alerts", "Offsets and exact reminder times") {
                 Toggle(state.settings.taskRemindersEnabled) { vm.setTaskRemindersEnabled(it) }
             }
             Hairline()
-            SettingRow("Alert sound chime", "Play a soft chime when a reminder triggers") {
+            SettingRow("Alert sound chime", "Soft chime when a reminder fires") {
                 Toggle(state.settings.reminderSound) { vm.setReminderSound(it) }
             }
             Hairline()
             SettingRow(
                 "Exact alarm timing",
-                if (exact) "On · reminders fire on the minute" else "Off · Android may delay reminders by a few minutes",
+                if (exact) "On · reminders fire on the minute" else "Off · may be a few minutes late",
             ) {
                 if (!exact) {
                     Chip("Allow", ChipTone.Subtle, {
@@ -630,29 +608,115 @@ private fun NotificationsSection(state: UiState, vm: BuhViewModel) {
                 }
             }
             Hairline()
-            val cloudOn = state.cloud.signedIn && state.cloud.emailVerified
-            SettingRow(
-                "Reminders from other devices",
-                remember(state.systemStatusVersion, cloudOn, state.cloud.lastSyncedAt) {
-                    studio.ai.buh.notify.pushStatusLabel(context, cloudOn)
-                },
-            ) {}
+            SettingRow("Battery usage", "Unrestricted keeps reminders on time") {
+                Chip("Open", ChipTone.Subtle, {
+                    open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }, size = 13f, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+            }
             Hairline()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Android system settings setup", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
-                Text(
-                    "On Samsung, keep reminders on time by adding buh. to Settings → Battery → Background usage limits → " +
-                        "Never sleeping apps, or set its battery usage to Unrestricted.",
-                    style = bodyStyle(12.5f, c.text500, leading = Leading.SNUG),
+            PushRow(state)
+        }
+    }
+}
+
+/**
+ * "Reminders from other devices" (native FCM push) with its debug log, the native counterpart of the
+ * web's notification debug logs: tap the row for this phone's last registration result, the last push
+ * received, the server's upcoming reminders and its push log. "Test" asks the server to push to this phone.
+ */
+@Composable
+private fun PushRow(state: UiState) {
+    val c = Buh.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cloudOn = state.cloud.signedIn && state.cloud.emailVerified
+    val canTest = cloudOn && studio.ai.buh.notify.Push.available
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var diag by remember { mutableStateOf<Result<studio.ai.buh.notify.Push.Diagnostics>?>(null) }
+    val status = remember(state.systemStatusVersion, cloudOn, state.cloud.lastSyncedAt, refresh) {
+        studio.ai.buh.notify.pushStatusLabel(context, cloudOn)
+    }
+    LaunchedEffect(expanded, refresh, cloudOn) {
+        if (expanded && cloudOn) diag = studio.ai.buh.notify.Push.fetchDiagnostics(context)
+    }
+    val fmt = state.settings.timeFormat ?: TimeFormat.H24
+    fun clock(ms: Long): String {
+        val z = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+        val today = java.time.LocalDate.now()
+        val day = when (z.toLocalDate()) {
+            today -> ""
+            today.minusDays(1) -> "Yesterday "
+            else -> "${z.dayOfMonth} ${z.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())} "
+        }
+        return day + syncClock(ms, fmt)
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().plainClickable { expanded = !expanded }.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Reminders from other devices", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
+                Text(status, style = bodyStyle(12.5f, c.text500, leading = Leading.TIGHT), maxLines = if (expanded) 4 else 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (canTest) {
+                Spacer(Modifier.width(8.dp))
+                Chip(if (testing) "Sending…" else "Test", ChipTone.AccentSoft, {
+                    if (!testing) scope.launch {
+                        testing = true
+                        testResult = studio.ai.buh.notify.Push.sendServerTest(context)
+                        testing = false
+                        expanded = true
+                        refresh++
+                    }
+                }, size = 13f, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+            }
+            Spacer(Modifier.width(4.dp))
+            Icon(if (expanded) Lucide.ChevronUp else Lucide.ChevronDown, if (expanded) "Hide push log" else "Show push log", Modifier.size(18.dp), tint = c.text400)
+        }
+        if (!expanded) return@Column
+        val small = bodyStyle(12.5f, c.text500, leading = Leading.SNUG, tabular = true)
+        Column(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            testResult?.let { Text(it, style = bodyStyle(12.5f, c.text900, FontWeight.Medium, Leading.SNUG)) }
+            studio.ai.buh.notify.Push.lastNote(context)?.let { (text, at) -> Text("This phone · ${clock(at)} · $text", style = small) }
+            Text(
+                studio.ai.buh.notify.Push.lastPush(context)?.let { (text, at) -> "Last push received · ${clock(at)} · $text" }
+                    ?: "No push received on this phone yet",
+                style = small,
+            )
+            when (val r = diag) {
+                null -> if (cloudOn) Text("Loading server log…", style = small)
+                else -> r.fold(
+                    onSuccess = { d ->
+                        Text(
+                            "Server · ${d.ownedDevices} ${if (d.ownedDevices == 1) "device" else "devices"} on your account · " +
+                                "${d.scheduledCount} upcoming" + if (d.registeredHere) "" else " · this phone isn't registered",
+                            style = small,
+                        )
+                        for (u in d.upcoming) Text("  ${clock(u.triggerAtMs)} · ${u.title}", style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (d.logs.isNotEmpty()) {
+                            Spacer(Modifier.size(4.dp))
+                            Hairline()
+                            Spacer(Modifier.size(4.dp))
+                            for (l in d.logs) {
+                                Text(
+                                    "${clock(l.ts)} · ${l.message}" + (l.detail?.let { " · $it" } ?: ""),
+                                    style = bodyStyle(11.5f, if (l.level == "error") c.danger else c.text500, leading = Leading.SNUG, family = studio.ai.buh.ui.theme.BuhFonts.mono),
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { e ->
+                        Text("Couldn't load the server log: ${(e as? studio.ai.buh.notify.Push.HttpFailure)?.let { "HTTP ${it.status} ${it.body}" } ?: e.message}", style = bodyStyle(12.5f, c.danger, leading = Leading.SNUG))
+                    },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip("Battery settings", ChipTone.Subtle, {
-                        open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    }, size = 12.5f, padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp))
-                    Chip("Notification settings", ChipTone.Subtle, {
-                        open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                    }, size = 12.5f, padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp))
-                }
             }
         }
     }

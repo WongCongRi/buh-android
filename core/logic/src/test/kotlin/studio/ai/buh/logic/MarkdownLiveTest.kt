@@ -80,6 +80,14 @@ class MarkdownLiveTest {
     }
 
     @Test
+    fun deepHeadingsAndIndentedBulletsHideSyntax() {
+        val p = MarkdownLive.project("#### Deep\n    * sub item\n+ plus", 0, 0, focused = false, allowBlockSyntax = true, glyphs = true)
+        assertEquals("Deep\n    • sub item\n• plus", p.visibleText)
+        assertEquals(MarkdownLive.LineKind.H3, p.lines[0].kind)
+        assertEquals(MarkdownLive.LineKind.Bullet, p.lines[1].kind)
+    }
+
+    @Test
     fun previewUsesFirstNonBlankLine() {
         val line = MarkdownLive.previewLine("\n\n**Bold** start\nsecond")
         assertNotNull(line)
