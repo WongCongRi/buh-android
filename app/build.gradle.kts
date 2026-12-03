@@ -34,8 +34,10 @@ android {
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"862814696745-5bte3ouvhc5m17fdflvip5knkgih6up4.apps.googleusercontent.com\"")
         buildConfigField("String", "FIRESTORE_DATABASE_ID", "\"ai-studio-buh-a72757e2-732d-4d2b-9b59-7d141045dcc1\"")
         // The buh. web server (Lookup calls its /api/agent/check). A public URL, not a secret:
-        // set the BUH_SERVER_URL repository variable (or -PbuhServerUrl=... locally).
-        val serverUrl = (System.getenv("BUH_SERVER_URL") ?: (project.findProperty("buhServerUrl") as String?) ?: "").trim().trimEnd('/')
+        // defaults to the production server; override with the BUH_SERVER_URL env/repository variable
+        // or -PbuhServerUrl=... (blank values are ignored).
+        val serverUrl = listOf(System.getenv("BUH_SERVER_URL"), project.findProperty("buhServerUrl") as String?, "https://buh-studio.ai.studio")
+            .first { !it.isNullOrBlank() }!!.trim().trimEnd('/')
         buildConfigField("String", "BUH_SERVER_URL", "\"$serverUrl\"")
     }
 

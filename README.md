@@ -87,10 +87,9 @@ With the secrets set, CI also produces a signed `.aab` (for Play) and a signed `
 
 **Task lists & note folders (added):** Settings → Organization works like the web app: add, rename, reorder with arrows, and delete. You can't delete the last one. Renaming a list renames its Google Task list in place, and renaming a folder renames its Drive folder in place, so nothing is duplicated or uploaded again.
 
-**Lookup:** live web answers come from the buh. web server (`POST /api/agent/check`). Set the GitHub
-Actions repository variable `BUH_SERVER_URL` (e.g. `https://your-buh-server.run.app`, no trailing slash)
-so CI builds it into the APK; locally use `-PbuhServerUrl=...`. Without it — or with no network — Lookup
-searches saved tasks, notes and schedule offline. History (last 30) syncs to `users/{uid}/lookupEntries`.
+**Lookup:** live web answers come from the buh. web server, `https://buh-studio.ai.studio`
+(`POST /api/agent/check`). To point a build elsewhere, set the `BUH_SERVER_URL` repository variable or
+use `-PbuhServerUrl=...`. With no network, Lookup searches saved tasks, notes and schedule offline. History (last 30) syncs to `users/{uid}/lookupEntries`.
 
 **Not ported yet:**
 - FCM.
