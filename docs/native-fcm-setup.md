@@ -31,7 +31,12 @@ Or make the same edits by hand:
 - in `processDuePushReminders` and `/api/push/send-test`, send through `sendNativeFcm` when the
   endpoint is native;
 - in `/api/push/subscribe`, require a verified uid for native endpoints;
-- in `getEndpointHost`, label native endpoints as `android-app` in the push logs.
+- in `getEndpointHost`, label native endpoints as `android-app` in the push logs;
+- cross-device dismiss: add `notifyNativeDismiss(endpoints, exceptEndpoint, taskId, reminderId)`, which
+  sends `{ type: 'dismiss', taskId, reminderId }` (1h TTL) to the account's other native endpoints. Call
+  it from `/api/push/snooze` (reminderId `''` when a taskId is given) and `/api/push/dismiss`
+  (`completeTask ? '' : reminderId`) before `flushPersistPushState`. The phone then removes the matching
+  notification (all of a task's notifications when reminderId is empty).
 
 `firebase-admin` is already a dependency, so no new packages are needed.
 
