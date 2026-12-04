@@ -301,7 +301,7 @@ object GoogleSync {
             googleTaskListId = list?.id,
             googleTaskListTitle = list?.title ?: task.category,
             reminders = GoogleMapping.defaultReminders(
-                id, gid, task.completed, task.isInbox, task.dateKey, task.recurrence, task.reminders, DateKeys.todayKey(),
+                id, gid, task.completed, task.isInbox, task.dateKey, task.recurrence, task.reminders, DateKeys.todayKey(), task.timeLabel,
             ),
         )
     }

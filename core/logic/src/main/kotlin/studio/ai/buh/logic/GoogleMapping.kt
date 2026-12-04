@@ -125,7 +125,10 @@ object GoogleMapping {
 
     // ---- reminders ---------------------------------------------------------------------------
 
-    /** buildDefaultGoogleTaskReminders: an "at time" reminder for open, dated (today or later) tasks. */
+    /**
+     * buildDefaultGoogleTaskReminders: an "at time" reminder for open, dated (today or later) tasks that
+     * have a time. A task with no time set gets none (it would count as 09:00 and alert straight away).
+     */
     fun defaultReminders(
         id: String,
         googleTaskId: String?,
@@ -135,11 +138,13 @@ object GoogleMapping {
         recurrence: RecurrenceRule?,
         reminders: List<TaskReminder>?,
         todayKey: String,
+        timeLabel: String?,
     ): List<TaskReminder>? {
         if (reminders != null) return reminders
         if (completed) return null
         if (isInbox && recurrence == null) return null
         if (dateKey.isEmpty() || dateKey < todayKey) return null
+        if (timeLabel == null || timeLabel == NO_TIME_SET || timeLabel.isBlank()) return null
         return listOf(TaskReminder(id = "gtask-due-${googleTaskId ?: id}", mode = ReminderMode.Relative, offsetMinutes = 0))
     }
 
@@ -306,7 +311,7 @@ object GoogleMapping {
             else -> ""
         }
         val reminders = meta.reminders
-            ?: defaultReminders(id, gid, completed, isInbox, dateKey, meta.recurrence, null, todayKey)
+            ?: defaultReminders(id, gid, completed, isInbox, dateKey, meta.recurrence, null, todayKey, inferredTime)
         return RemoteTask(
             TaskItem(
                 id = id,

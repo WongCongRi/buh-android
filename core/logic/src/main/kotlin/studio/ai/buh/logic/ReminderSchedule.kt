@@ -88,6 +88,8 @@ object ReminderSchedule {
         }
         // parseTaskScheduledDate: Inbox tasks have no schedule; untimed tasks count as 09:00 local.
         if (task.isInbox) return null
+        // The automatic Google "at time" reminder means nothing on a task with no time (older data).
+        if (rem.id.startsWith("gtask-due-") && task.timeLabel == NO_TIME_SET) return null
         val dp = task.dateKey.split("-")
         val y = jsNumber(dp.getOrNull(0)) ?: return null
         val m = jsNumber(dp.getOrNull(1)) ?: return null

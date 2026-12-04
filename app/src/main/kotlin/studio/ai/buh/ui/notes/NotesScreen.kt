@@ -104,13 +104,15 @@ private const val UNTITLED = "Untitled Note"
 fun NotesScreen(state: UiState, inner: Boolean, actions: NoteActions) {
     val folders = state.noteFolders.ifEmpty { listOf("Work") }
     val active = state.activeNote
+    // Hoisted so the list keeps its scroll position while a note is open (cover screen) and after back.
+    val listScroll = rememberScrollState()
 
     if (inner) {
         val gap = if (state.settings.hingeAwareSplit) 20.dp else 12.dp
         studio.ai.buh.ui.shell.HingeSplitRow(
             state.settings.hingeAwareSplit, gap, Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
             left = {
-                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxSize().verticalScroll(listScroll)) {
                     NoteList(state, folders, actions)
                 }
             },
@@ -124,7 +126,7 @@ fun NotesScreen(state: UiState, inner: Boolean, actions: NoteActions) {
             NoteEditor(active, folders, showBack = true, focusTitle = state.focusTitleNoteId == active.id, actions = actions)
         }
     } else {
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 96.dp)) {
+        Box(Modifier.fillMaxSize().verticalScroll(listScroll).padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 96.dp)) {
             NoteList(state, folders, actions)
         }
     }
@@ -374,6 +376,7 @@ private fun PlaceholderField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
+    var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
             Text(placeholder, style = style.copy(color = placeholderColor, textDecoration = null), maxLines = 1)
@@ -387,7 +390,8 @@ private fun PlaceholderField(
             keyboardOptions = if (singleLine) KeyboardOptions(imeAction = ImeAction.Next) else KeyboardOptions.Default,
             keyboardActions = keyboardActions,
             visualTransformation = visualTransformation,
-            modifier = Modifier.fillMaxWidth(),
+            onTextLayout = { layout = it },
+            modifier = Modifier.fillMaxWidth().doubleTapSelectsWord(value, onValueChange, visualTransformation, singleLine) { layout },
         )
     }
 }
@@ -417,6 +421,12 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     /** blockId to caretAtEnd */
     var pendingFocus by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val markdownOn = note.markdownEnabled == true
+
+    /** "Select all" covers the whole note (title + every block); see [NoteTextToolbar]. */
+    var wholeNote by remember { mutableStateOf(false) }
+    val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val noteToolbar = remember(baseToolbar) { NoteTextToolbar(baseToolbar) }
 
     fun requester(id: String) = requesters.getOrPut(id) { FocusRequester() }
     fun valueOf(b: NoteBlock): TextFieldValue {
@@ -511,6 +521,53 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         commit(next)
     }
 
+    fun selectWholeNote() {
+        wholeNote = true
+        title = title.copy(selection = TextRange(0, title.text.length))
+        for (b in note.blocks) fields[b.id] = TextFieldValue(b.text, TextRange(0, b.text.length))
+    }
+
+    /** Leave whole-note selection; every field except [keepId] ("title" or a block id) collapses its selection. */
+    fun exitWholeNote(keepId: String) {
+        wholeNote = false
+        if (keepId != "title") title = title.copy(selection = TextRange(title.text.length))
+        for (b in note.blocks) if (b.id != keepId) fields[b.id] = TextFieldValue(b.text, TextRange(b.text.length))
+    }
+
+    /** Typing, deleting or pasting over the whole selection: the note becomes [title] plus one paragraph. */
+    fun replaceWholeNote(newTitle: String, body: String, keepBlockId: String?) {
+        wholeNote = false
+        baseToolbar.hide()
+        fields.clear()
+        val id = keepBlockId ?: newBlockId()
+        val blocks = listOf(NoteBlock(id, NoteBlockType.Paragraph, body))
+        title = TextFieldValue(newTitle, TextRange(newTitle.length))
+        if (keepBlockId == null || note.blocks.firstOrNull { it.id == keepBlockId }?.type != NoteBlockType.Paragraph) {
+            if (keepBlockId != null || body.isNotEmpty()) pendingFocus = id to true
+        }
+        actions.onUpdate(note.copy(title = newTitle, blocks = blocks, updatedAt = "Edited just now"))
+    }
+
+    fun wholeNoteText(): String =
+        (listOf(note.title).filter { it.isNotBlank() } + studio.ai.buh.logic.DriveNotes.toPlainText(note)).joinToString("\n")
+
+    noteToolbar.wholeNoteSelected = { wholeNote }
+    noteToolbar.canSelectWholeNote = { note.blocks.size > 1 || note.title.isNotEmpty() }
+    noteToolbar.selectWholeNote = { selectWholeNote() }
+    noteToolbar.copyWholeNote = {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(wholeNoteText()))
+        baseToolbar.hide()
+        exitWholeNote(activeBlockId ?: "title")
+    }
+    noteToolbar.cutWholeNote = {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(wholeNoteText()))
+        replaceWholeNote("", "", note.blocks.firstOrNull { it.id == activeBlockId }?.id)
+    }
+    noteToolbar.pasteOverWholeNote = {
+        val clip = clipboard.getText()?.text.orEmpty()
+        replaceWholeNote("", clip, note.blocks.firstOrNull { it.id == activeBlockId }?.id)
+    }
+
     fun focusDefaultWritingArea() {
         val last = note.blocks.lastOrNull()
         if (last != null && last.type == NoteBlockType.Paragraph) {
@@ -562,12 +619,18 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         Hairline()
 
         // Writing canvas
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides noteToolbar) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
             PlaceholderField(
                 value = title,
                 onValueChange = { v ->
-                    title = v
-                    if (v.text != note.title) actions.onUpdate(note.copy(title = v.text, updatedAt = "Edited just now"))
+                    if (wholeNote && v.text != note.title) {
+                        replaceWholeNote(v.text, "", null)
+                    } else {
+                        if (wholeNote && v.selection != TextRange(0, v.text.length)) exitWholeNote("title")
+                        title = v
+                        if (v.text != note.title) actions.onUpdate(note.copy(title = v.text, updatedAt = "Edited just now"))
+                    }
                 },
                 placeholder = "Title",
                 style = bodyStyle(19f, c.text900, FontWeight.SemiBold, Leading.SNUG, family = BuhFonts.display),
@@ -585,9 +648,14 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                     key(block.id) {
                         val v = valueOf(block)
                         val onChange: (TextFieldValue) -> Unit = { nv ->
-                            fields[block.id] = nv
-                            activeBlockId = block.id
-                            if (nv.text != block.text) updateBlock(block.id) { it.copy(text = nv.text) }
+                            if (wholeNote && nv.text != block.text) {
+                                replaceWholeNote("", nv.text, block.id)
+                            } else {
+                                if (wholeNote && nv.selection != TextRange(0, nv.text.length)) exitWholeNote(block.id)
+                                fields[block.id] = nv
+                                activeBlockId = block.id
+                                if (nv.text != block.text) updateBlock(block.id) { it.copy(text = nv.text) }
+                            }
                         }
                         val fieldMod = Modifier
                             .focusRequester(requester(block.id))
@@ -671,6 +739,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
             }
             // Open writing canvas below the blocks: tapping continues in a paragraph.
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).plainClickable { focusDefaultWritingArea() })
+        }
         }
 
         // Formatting toolbar, pinned above the keyboard

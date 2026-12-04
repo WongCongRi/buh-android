@@ -71,6 +71,17 @@ class GoogleMappingTest {
     }
 
     @Test
+    fun untimedTaskGetsNoDefaultReminder() {
+        val item = obj("""{"id":"g2","title":"Buy milk","status":"needsAction","due":"2026-12-02T00:00:00.000Z"}""")
+        val t = GoogleMapping.mapTask(item, list, emptyList(), sg, today)!!.task
+        assertEquals(NO_TIME_SET, t.timeLabel)
+        assertEquals(null, t.reminders)
+        // Older data that already carries the automatic reminder never schedules it.
+        val rem = TaskReminder("gtask-due-g2", studio.ai.buh.model.ReminderMode.Relative, offsetMinutes = 0)
+        assertEquals(null, ReminderSchedule.triggerMs(t.copy(reminders = listOf(rem)), rem))
+    }
+
+    @Test
     fun undatedTaskIsInboxWithoutReminders() {
         val item = obj("""{"id":"g2","title":"Someday","status":"needsAction"}""")
         val t = GoogleMapping.mapTask(item, list, emptyList(), sg, today)!!.task
