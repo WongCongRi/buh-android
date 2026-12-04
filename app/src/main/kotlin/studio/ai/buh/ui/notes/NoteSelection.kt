@@ -1,15 +1,19 @@
 package studio.ai.buh.ui.notes
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -18,25 +22,24 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * The note editor's text toolbar. Each block is its own text field, so the system "Select all" would only
- * select one block: here it selects the whole note (title + every block), and while the whole note is
- * selected, Copy / Cut / Paste act on all of it.
+ * select one block: in a body field it selects every block (the title is left out), and while they're all
+ * selected, Copy / Cut / Paste act on the whole body. The title's own menu is left as it is.
  */
 internal class NoteTextToolbar(private val base: TextToolbar) : TextToolbar {
     var wholeNoteSelected: () -> Boolean = { false }
+    /** The title field has focus: its menu is left alone (Select all = the title only). */
+    var inTitle: () -> Boolean = { false }
     var canSelectWholeNote: () -> Boolean = { false }
     var selectWholeNote: () -> Unit = {}
     var copyWholeNote: () -> Unit = {}
@@ -54,6 +57,10 @@ internal class NoteTextToolbar(private val base: TextToolbar) : TextToolbar {
         onCutRequested: (() -> Unit)?,
         onSelectAllRequested: (() -> Unit)?,
     ) {
+        if (inTitle()) {
+            base.showMenu(rect, onCopyRequested, onPasteRequested, onCutRequested, onSelectAllRequested)
+            return
+        }
         if (wholeNoteSelected()) {
             base.showMenu(rect, copyWholeNote, pasteOverWholeNote, cutWholeNote, null)
             return
@@ -68,97 +75,75 @@ internal class NoteTextToolbar(private val base: TextToolbar) : TextToolbar {
     }
 }
 
-private fun isWordChar(ch: Char) = ch.isLetterOrDigit() || ch == '_' || ch == '\''
+/** While [fast] is on, a long press registers almost at once (used to turn a double tap into a hold). */
+internal class HoldOnDoubleTap {
+    var fast by mutableStateOf(false)
+}
 
-/** The word around [index] in [text], or null on whitespace / punctuation. */
-internal fun wordRangeAt(text: String, index: Int): TextRange? {
-    var s = index.coerceIn(0, text.length)
-    var e = s
-    while (s > 0 && isWordChar(text[s - 1])) s--
-    while (e < text.length && isWordChar(text[e])) e++
-    while (s < e && text[s] == '\'') s++
-    while (e > s && text[e - 1] == '\'') e--
-    return if (s < e) TextRange(s, e) else null
+private class QuickLongPress(base: ViewConfiguration) : ViewConfiguration by base {
+    override val longPressTimeoutMillis: Long get() = 20L
+}
+
+/** Wrap a text field so [HoldOnDoubleTap] can shorten its long-press timeout for a moment. */
+@Composable
+internal fun ProvideHoldOnDoubleTap(holder: HoldOnDoubleTap, content: @Composable () -> Unit) {
+    val base = LocalViewConfiguration.current
+    val fast = holder.fast
+    val config = remember(base, fast) { if (fast) QuickLongPress(base) else base }
+    CompositionLocalProvider(LocalViewConfiguration provides config, content = content)
+}
+
+private fun touch(downTime: Long, at: Long, action: Int, p: Offset): MotionEvent {
+    val props = MotionEvent.PointerProperties().apply {
+        id = 0
+        toolType = MotionEvent.TOOL_TYPE_FINGER
+    }
+    val coords = MotionEvent.PointerCoords().apply {
+        x = p.x
+        y = p.y
+        pressure = 1f
+        size = 1f
+    }
+    return MotionEvent.obtain(downTime, at, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
 }
 
 /**
- * Double-tap selects a word, as in other Android text fields, then shows the Copy / Cut / Paste / Select
- * all toolbar. The field's own gestures run first; this only steps in when the double tap left the
- * selection collapsed. Long-press selection with handles is unchanged.
+ * Double-tap behaves exactly like touch & hold: on the second tap the field gets a press-and-hold at the
+ * same spot, so its own selection runs (word selected, handles, magnifier, Copy / Cut / Paste / Select all).
+ * Skipped when the field already selected something itself.
  */
 @Composable
-internal fun Modifier.doubleTapSelectsWord(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    visualTransformation: VisualTransformation,
-    singleLine: Boolean,
-    layout: () -> TextLayoutResult?,
-): Modifier {
+internal fun Modifier.doubleTapHolds(value: TextFieldValue, holder: HoldOnDoubleTap): Modifier {
     val current by rememberUpdatedState(value)
-    val change by rememberUpdatedState(onValueChange)
-    val transform by rememberUpdatedState(visualTransformation)
     val scope = rememberCoroutineScope()
-    val toolbar = LocalTextToolbar.current
-    val clipboard = LocalClipboardManager.current
+    val view = LocalView.current
+    val normalLongPress = LocalViewConfiguration.current.longPressTimeoutMillis
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var menuShown by remember { mutableStateOf(false) }
+    var injecting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(value.selection.collapsed) {
-        if (value.selection.collapsed && menuShown) {
-            menuShown = false
-            toolbar.hide()
+    fun holdAt(local: Offset) {
+        if (injecting) return
+        scope.launch {
+            delay(40) // the field's own tap handling lands first
+            if (!current.selection.collapsed) return@launch
+            val c = coords?.takeIf { it.isAttached } ?: return@launch
+            val p = c.localToRoot(local)
+            injecting = true
+            holder.fast = true
+            try {
+                withFrameNanos { }
+                withFrameNanos { } // the shorter timeout has reached the field
+                val t0 = SystemClock.uptimeMillis()
+                touch(t0, t0, MotionEvent.ACTION_DOWN, p).also { view.dispatchTouchEvent(it); it.recycle() }
+                val limit = t0 + normalLongPress + 250
+                while (current.selection.collapsed && SystemClock.uptimeMillis() < limit) delay(16)
+                val t1 = SystemClock.uptimeMillis()
+                touch(t0, t1, MotionEvent.ACTION_UP, p).also { view.dispatchTouchEvent(it); it.recycle() }
+            } finally {
+                holder.fast = false
+                injecting = false
+            }
         }
-    }
-
-    fun closeMenu() {
-        menuShown = false
-        toolbar.hide()
-    }
-
-    fun selectWordAt(pos: Offset) {
-        val v = current
-        if (!v.selection.collapsed || v.text.isEmpty()) return
-        val l = layout() ?: return
-        val mapping = transform.filter(AnnotatedString(v.text)).offsetMapping
-        val visLen = l.layoutInput.text.length
-        val raw = mapping.transformedToOriginal(l.getOffsetForPosition(pos).coerceIn(0, visLen)).coerceIn(0, v.text.length)
-        val range = wordRangeAt(v.text, raw) ?: return
-        change(v.copy(selection = range))
-
-        val c = coords?.takeIf { it.isAttached } ?: return
-        val a = l.getCursorRect(mapping.originalToTransformed(range.start).coerceIn(0, visLen))
-        val b = l.getCursorRect(mapping.originalToTransformed(range.end).coerceIn(0, visLen))
-        val topLeft = c.localToRoot(Offset(minOf(a.left, b.left), minOf(a.top, b.top)))
-        val bottomRight = c.localToRoot(Offset(maxOf(a.right, b.right), maxOf(a.bottom, b.bottom)))
-        menuShown = true
-        toolbar.showMenu(
-            Rect(topLeft, bottomRight),
-            onCopyRequested = {
-                val s = current
-                clipboard.setText(AnnotatedString(s.text.substring(s.selection.min, s.selection.max)))
-                closeMenu()
-                change(s.copy(selection = TextRange(s.selection.max)))
-            },
-            onPasteRequested = {
-                val s = current
-                val clip = clipboard.getText()?.text
-                closeMenu()
-                if (clip != null) {
-                    val insert = if (singleLine) clip.replace('\n', ' ') else clip
-                    change(TextFieldValue(s.text.replaceRange(s.selection.min, s.selection.max, insert), TextRange(s.selection.min + insert.length)))
-                }
-            },
-            onCutRequested = {
-                val s = current
-                clipboard.setText(AnnotatedString(s.text.substring(s.selection.min, s.selection.max)))
-                closeMenu()
-                change(TextFieldValue(s.text.removeRange(s.selection.min, s.selection.max), TextRange(s.selection.min)))
-            },
-            onSelectAllRequested = {
-                val s = current
-                change(s.copy(selection = TextRange(0, s.text.length)))
-            },
-        )
     }
 
     return this
@@ -182,19 +167,16 @@ internal fun Modifier.doubleTapSelectsWord(
                     if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) break // a drag or scroll
                 }
                 val u = up
-                if (u == null || u.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
-                    lastUpTime = 0L
-                } else if (second) {
-                    lastUpTime = 0L
-                    val pos = u.position
-                    // Let the field's own tap handling (cursor placement) land first.
-                    scope.launch {
-                        delay(40)
-                        selectWordAt(pos)
+                when {
+                    injecting || u == null || u.uptimeMillis - down.uptimeMillis >= normalLongPress -> lastUpTime = 0L
+                    second -> {
+                        lastUpTime = 0L
+                        holdAt(u.position)
                     }
-                } else {
-                    lastUpTime = u.uptimeMillis
-                    lastUpPos = u.position
+                    else -> {
+                        lastUpTime = u.uptimeMillis
+                        lastUpPos = u.position
+                    }
                 }
             }
         }

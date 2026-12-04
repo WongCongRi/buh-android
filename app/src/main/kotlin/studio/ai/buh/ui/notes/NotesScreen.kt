@@ -376,23 +376,24 @@ private fun PlaceholderField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
-    var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val hold = remember { HoldOnDoubleTap() }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
             Text(placeholder, style = style.copy(color = placeholderColor, textDecoration = null), maxLines = 1)
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = singleLine,
-            textStyle = style,
-            cursorBrush = SolidColor(Buh.colors.accentText),
-            keyboardOptions = if (singleLine) KeyboardOptions(imeAction = ImeAction.Next) else KeyboardOptions.Default,
-            keyboardActions = keyboardActions,
-            visualTransformation = visualTransformation,
-            onTextLayout = { layout = it },
-            modifier = Modifier.fillMaxWidth().doubleTapSelectsWord(value, onValueChange, visualTransformation, singleLine) { layout },
-        )
+        ProvideHoldOnDoubleTap(hold) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                textStyle = style,
+                cursorBrush = SolidColor(Buh.colors.accentText),
+                keyboardOptions = if (singleLine) KeyboardOptions(imeAction = ImeAction.Next) else KeyboardOptions.Default,
+                keyboardActions = keyboardActions,
+                visualTransformation = visualTransformation,
+                modifier = Modifier.fillMaxWidth().doubleTapHolds(value, hold),
+            )
+        }
     }
 }
 
@@ -420,10 +421,13 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     var focusedBlockId by remember { mutableStateOf<String?>(null) }
     /** blockId to caretAtEnd */
     var pendingFocus by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    /** Exact caret for [pendingFocus] (e.g. the join point after two paragraphs merge). */
+    var pendingCaret by remember { mutableStateOf<Int?>(null) }
     val markdownOn = note.markdownEnabled == true
 
     /** "Select all" covers the whole note (title + every block); see [NoteTextToolbar]. */
     var wholeNote by remember { mutableStateOf(false) }
+    var titleFocused by remember { mutableStateOf(false) }
     val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val noteToolbar = remember(baseToolbar) { NoteTextToolbar(baseToolbar) }
@@ -436,11 +440,29 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     fun commit(blocks: List<NoteBlock>) = actions.onUpdate(note.copy(blocks = blocks, updatedAt = "Edited just now"))
     fun updateBlock(id: String, f: (NoteBlock) -> NoteBlock) = commit(note.blocks.map { if (it.id == id) f(it) else it })
 
+    /** Two paragraphs left next to each other at [at] / [at]+1 become one, so no invisible split is left. */
+    fun joinParagraphs(blocks: MutableList<NoteBlock>, at: Int): Int? {
+        val a = blocks.getOrNull(at) ?: return null
+        val b = blocks.getOrNull(at + 1) ?: return null
+        if (a.type != NoteBlockType.Paragraph || b.type != NoteBlockType.Paragraph) return null
+        val sep = if (a.text.isEmpty() || b.text.isEmpty()) "" else "\n"
+        blocks[at] = a.copy(text = a.text + sep + b.text)
+        blocks.removeAt(at + 1)
+        fields.remove(a.id)
+        return a.text.length + sep.length
+    }
+
     fun removeBlock(id: String, focusPrevious: Boolean) {
         val idx = note.blocks.indexOfFirst { it.id == id }
-        val remaining = note.blocks.filterNot { it.id == id }
+        val remaining = note.blocks.filterNot { it.id == id }.toMutableList()
         if (remaining.isNotEmpty()) {
-            if (focusPrevious) remaining.getOrNull(maxOf(0, idx - 1))?.let { pendingFocus = it.id to true }
+            val joinedAt = if (idx > 0) joinParagraphs(remaining, idx - 1) else null
+            if (focusPrevious) {
+                remaining.getOrNull(maxOf(0, idx - 1))?.let {
+                    pendingFocus = it.id to true
+                    pendingCaret = joinedAt
+                }
+            }
             commit(remaining)
         } else {
             val replacement = NoteBlock(newBlockId(), NoteBlockType.Paragraph, "")
@@ -521,51 +543,47 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         commit(next)
     }
 
+    // "Select all" in a body field selects every block (the title is left out); in the title it's the title only.
     fun selectWholeNote() {
         wholeNote = true
-        title = title.copy(selection = TextRange(0, title.text.length))
         for (b in note.blocks) fields[b.id] = TextFieldValue(b.text, TextRange(0, b.text.length))
     }
 
-    /** Leave whole-note selection; every field except [keepId] ("title" or a block id) collapses its selection. */
-    fun exitWholeNote(keepId: String) {
+    /** Leave whole-note selection; every block except [keepId] collapses its selection. */
+    fun exitWholeNote(keepId: String?) {
         wholeNote = false
-        if (keepId != "title") title = title.copy(selection = TextRange(title.text.length))
         for (b in note.blocks) if (b.id != keepId) fields[b.id] = TextFieldValue(b.text, TextRange(b.text.length))
     }
 
-    /** Typing, deleting or pasting over the whole selection: the note becomes [title] plus one paragraph. */
-    fun replaceWholeNote(newTitle: String, body: String, keepBlockId: String?) {
+    /** Typing, deleting or pasting over the whole selection: the body becomes one paragraph holding [body]. */
+    fun replaceWholeNote(body: String, keepBlockId: String?) {
         wholeNote = false
         baseToolbar.hide()
         fields.clear()
         val id = keepBlockId ?: newBlockId()
         val blocks = listOf(NoteBlock(id, NoteBlockType.Paragraph, body))
-        title = TextFieldValue(newTitle, TextRange(newTitle.length))
-        if (keepBlockId == null || note.blocks.firstOrNull { it.id == keepBlockId }?.type != NoteBlockType.Paragraph) {
-            if (keepBlockId != null || body.isNotEmpty()) pendingFocus = id to true
-        }
-        actions.onUpdate(note.copy(title = newTitle, blocks = blocks, updatedAt = "Edited just now"))
+        if (note.blocks.firstOrNull { it.id == keepBlockId }?.type != NoteBlockType.Paragraph) pendingFocus = id to true
+        commit(blocks)
     }
 
-    fun wholeNoteText(): String =
-        (listOf(note.title).filter { it.isNotBlank() } + studio.ai.buh.logic.DriveNotes.toPlainText(note)).joinToString("\n")
+    fun wholeNoteText(): String = studio.ai.buh.logic.DriveNotes.toPlainText(note)
 
+    val activeId = { note.blocks.firstOrNull { it.id == activeBlockId }?.id }
     noteToolbar.wholeNoteSelected = { wholeNote }
-    noteToolbar.canSelectWholeNote = { note.blocks.size > 1 || note.title.isNotEmpty() }
+    noteToolbar.inTitle = { titleFocused }
+    noteToolbar.canSelectWholeNote = { note.blocks.size > 1 }
     noteToolbar.selectWholeNote = { selectWholeNote() }
     noteToolbar.copyWholeNote = {
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(wholeNoteText()))
         baseToolbar.hide()
-        exitWholeNote(activeBlockId ?: "title")
+        exitWholeNote(activeId())
     }
     noteToolbar.cutWholeNote = {
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(wholeNoteText()))
-        replaceWholeNote("", "", note.blocks.firstOrNull { it.id == activeBlockId }?.id)
+        replaceWholeNote("", activeId())
     }
     noteToolbar.pasteOverWholeNote = {
-        val clip = clipboard.getText()?.text.orEmpty()
-        replaceWholeNote("", clip, note.blocks.firstOrNull { it.id == activeBlockId }?.id)
+        replaceWholeNote(clipboard.getText()?.text.orEmpty(), activeId())
     }
 
     fun focusDefaultWritingArea() {
@@ -580,10 +598,12 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     LaunchedEffect(pendingFocus, note.blocks) {
         val p = pendingFocus ?: return@LaunchedEffect
         val b = note.blocks.firstOrNull { it.id == p.first } ?: return@LaunchedEffect
-        fields[b.id] = TextFieldValue(b.text, TextRange(if (p.second) b.text.length else 0))
+        val caret = pendingCaret?.coerceIn(0, b.text.length) ?: if (p.second) b.text.length else 0
+        fields[b.id] = TextFieldValue(b.text, TextRange(caret))
         activeBlockId = b.id
         runCatching { requester(b.id).requestFocus() }
         pendingFocus = null
+        pendingCaret = null
     }
     LaunchedEffect(focusTitle) {
         if (focusTitle) {
@@ -624,19 +644,15 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
             PlaceholderField(
                 value = title,
                 onValueChange = { v ->
-                    if (wholeNote && v.text != note.title) {
-                        replaceWholeNote(v.text, "", null)
-                    } else {
-                        if (wholeNote && v.selection != TextRange(0, v.text.length)) exitWholeNote("title")
-                        title = v
-                        if (v.text != note.title) actions.onUpdate(note.copy(title = v.text, updatedAt = "Edited just now"))
-                    }
+                    if (wholeNote) exitWholeNote(null)
+                    title = v
+                    if (v.text != note.title) actions.onUpdate(note.copy(title = v.text, updatedAt = "Edited just now"))
                 },
                 placeholder = "Title",
                 style = bodyStyle(19f, c.text900, FontWeight.SemiBold, Leading.SNUG, family = BuhFonts.display),
                 placeholderColor = c.text400,
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().focusRequester(titleRequester),
+                modifier = Modifier.fillMaxWidth().focusRequester(titleRequester).onFocusChanged { titleFocused = it.hasFocus },
                 keyboardActions = KeyboardActions(onNext = {
                     val first = note.blocks.firstOrNull()
                     if (first != null) pendingFocus = first.id to true else appendBlock(NoteBlockType.Paragraph, null)
@@ -649,7 +665,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                         val v = valueOf(block)
                         val onChange: (TextFieldValue) -> Unit = { nv ->
                             if (wholeNote && nv.text != block.text) {
-                                replaceWholeNote("", nv.text, block.id)
+                                replaceWholeNote(nv.text, block.id)
                             } else {
                                 if (wholeNote && nv.selection != TextRange(0, nv.text.length)) exitWholeNote(block.id)
                                 fields[block.id] = nv
@@ -730,7 +746,21 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                 } else "",
                                 bodyStyle15, c.text400, singleLine = false,
                                 modifier = fieldMod.fillMaxWidth()
-                                    .onBackspaceWhenEmpty({ block.text.isEmpty() && note.blocks.size > 1 }) { removeBlock(block.id, true) },
+                                    .onBackspaceWhenEmpty({ block.text.isEmpty() && note.blocks.size > 1 }) { removeBlock(block.id, true) }
+                                    // Backspace at the very start joins this paragraph onto a paragraph above it.
+                                    .onBackspaceWhenEmpty({
+                                        block.text.isNotEmpty() && v.selection.collapsed && v.selection.start == 0 &&
+                                            note.blocks.getOrNull(blockIdx - 1)?.type == NoteBlockType.Paragraph
+                                    }) {
+                                        val list = note.blocks.toMutableList()
+                                        val prev = list[blockIdx - 1]
+                                        val caret = joinParagraphs(list, blockIdx - 1)
+                                        if (caret != null) {
+                                            pendingFocus = prev.id to true
+                                            pendingCaret = caret
+                                            commit(list)
+                                        }
+                                    },
                                 visualTransformation = md,
                             )
                         }
