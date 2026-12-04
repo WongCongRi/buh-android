@@ -391,7 +391,7 @@ private fun PlaceholderField(
                 keyboardOptions = if (singleLine) KeyboardOptions(imeAction = ImeAction.Next) else KeyboardOptions.Default,
                 keyboardActions = keyboardActions,
                 visualTransformation = visualTransformation,
-                modifier = Modifier.fillMaxWidth().doubleTapHolds(value, hold),
+                modifier = Modifier.fillMaxWidth().doubleTapHolds(value, onValueChange, hold),
             )
         }
     }
