@@ -6,16 +6,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -402,6 +404,14 @@ private class CaretOnlyBringIntoView(private val maxTargetPx: Float) : BringInto
 /** Scrolls the note editor so a caret is on screen; [viewport] is the editor's visible area. */
 private class CaretScroller(val scroll: ScrollState) {
     var viewport: LayoutCoordinates? = null
+        set(value) {
+            field = value
+            viewportHeight = value?.size?.height ?: 0
+        }
+
+    /** Observed by the fields, so they re-check the caret the same frame the editor resizes for the keyboard. */
+    var viewportHeight by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
 
     /**
      * Measured in window coordinates against what's really visible: the editor's on-screen area, cut off
@@ -423,12 +433,14 @@ private class CaretScroller(val scroll: ScrollState) {
             bottom > visibleBottom -> minOf(bottom - visibleBottom, top - visibleTop)
             else -> 0f
         }
-        if (d != 0f) scroll.animateScrollBy(d)
+        // Immediate (not animated), so the caret moves up together with the keyboard as it slides in.
+        if (d != 0f) scroll.scrollBy(d)
     }
 }
 
 private val LocalCaretScroller = androidx.compose.runtime.staticCompositionLocalOf<CaretScroller?> { null }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaceholderField(
     value: TextFieldValue,
@@ -448,27 +460,21 @@ private fun PlaceholderField(
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val imeBottom = WindowInsets.ime.getBottom(density)
-    val view = androidx.compose.ui.platform.LocalView.current
-    /** The keyboard's height right now, straight from the window (falls back to Compose's value). */
-    fun imeBottomNow(): Int {
-        return androidx.core.view.ViewCompat.getRootWindowInsets(view)
-            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: imeBottom
-    }
-    LaunchedEffect(focused, value.text, value.selection, imeBottom) {
+    val imeNow = WindowInsets.ime.getBottom(density)
+    // Where the keyboard will end up: known as soon as it starts opening, so the caret is placed right away.
+    val imeTarget = WindowInsets.imeAnimationTarget.getBottom(density)
+    val viewportHeight = scroller?.viewportHeight ?: 0
+    // Re-checked on every change (typing, caret moves, each keyboard / editor size step), with no waiting:
+    // only the frame it takes for new text to lay out.
+    LaunchedEffect(focused, value.text, value.selection, imeNow, imeTarget, viewportHeight) {
         if (!focused || scroller == null) return@LaunchedEffect
-        // Restarted every frame while the keyboard slides, so this runs once it has stopped (and laid out).
-        delay(120)
+        withFrameNanos { }
+        val l = layout[0] ?: return@LaunchedEffect
+        val c = coords[0] ?: return@LaunchedEffect
         val end = value.selection.end
-        // Twice: once settled, and again in case the keyboard or layout was still catching up.
-        repeat(2) { pass ->
-            if (pass == 1) delay(250)
-            val l = layout[0] ?: return@LaunchedEffect
-            val c = coords[0] ?: return@LaunchedEffect
-            val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
-                .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
-            scroller.reveal(c, l.getCursorRect(mapped), with(density) { 40.dp.toPx() }, imeBottomNow())
-        }
+        val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
+            .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
+        scroller.reveal(c, l.getCursorRect(mapped), with(density) { 40.dp.toPx() }, maxOf(imeNow, imeTarget))
     }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
