@@ -59,7 +59,27 @@ class DriveNotesTest {
         // A line added in Docs inside the paragraph stays in it.
         val edited = DriveNotes.fromPlainText("# Plan\n\nFirst line\n- dash item\n**bold** end\n☐ Pack\n## Solo heading line\nAdded", md.blocks) { "new-$it" }
         assertEquals("# Plan\n\nFirst line\n- dash item\n**bold** end", edited[0].text)
-        assertEquals("Added", edited.last().text)
+        // A line added in Docs right after a paragraph joins that paragraph.
+        assertEquals("## Solo heading line\nAdded", edited.last().text)
+    }
+
+    @Test
+    fun oneBlankLineStaysOneBlankLine() {
+        val exported = "﻿P - Person\r\n\r\nOther Objects\r\n"
+        // Read back with no matching previous paragraph (e.g. after an edit in Docs).
+        val parsed = DriveNotes.fromPlainText(exported, emptyList()) { "p$it" }
+        assertEquals(listOf(NoteBlock("p0", NoteBlockType.Paragraph, "P - Person\n\nOther Objects")), parsed)
+        // Notes already split into separate blocks (text, empty, text) join back the same way.
+        val split = listOf(
+            NoteBlock("a", NoteBlockType.Paragraph, "P - Person"),
+            NoteBlock("b", NoteBlockType.Paragraph, ""),
+            NoteBlock("c", NoteBlockType.Paragraph, "Other Objects"),
+            NoteBlock("d", NoteBlockType.Bullet, "Item"),
+        )
+        val merged = DriveNotes.mergeAdjacentParagraphs(split)
+        assertEquals(listOf(NoteBlock("a", NoteBlockType.Paragraph, "P - Person\n\nOther Objects"), split[3]), merged)
+        // Same Doc text either way, so nothing is re-uploaded.
+        assertEquals(DriveNotes.toPlainText(note.copy(blocks = split)), DriveNotes.toPlainText(note.copy(blocks = merged)))
     }
 
     @Test

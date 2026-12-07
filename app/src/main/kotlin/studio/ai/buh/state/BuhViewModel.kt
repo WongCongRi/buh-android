@@ -887,7 +887,16 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     /** Open a note in the editor (list tap, search result, or pinned note on Overview). */
     fun openNote(id: String, returnTo: ScreenId?) = _state.update { s ->
         val prev = s.activeNote?.id
-        val base = if (prev != null && prev != id) finalizeNote(s, prev) else s
+        val finalized = if (prev != null && prev != id) finalizeNote(s, prev) else s
+        // Notes split into one block per line by an older Drive import: join neighbouring paragraphs back.
+        val base = finalized.copy(
+            notes = finalized.notes.map { n ->
+                if (n.id != id) n else {
+                    val merged = studio.ai.buh.logic.DriveNotes.mergeAdjacentParagraphs(n.blocks)
+                    if (merged.size == n.blocks.size) n else n.copy(blocks = merged)
+                }
+            },
+        )
         base.copy(
             activeScreen = ScreenId.Notes,
             selectedNoteId = id,

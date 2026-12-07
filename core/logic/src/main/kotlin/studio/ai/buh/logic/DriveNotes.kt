@@ -93,7 +93,25 @@ object DriveNotes {
                 checked = if (type == NoteBlockType.Checklist) checked else null,
             )
         }
-        return blocks.ifEmpty { listOf(NoteBlock(newId(0), NoteBlockType.Paragraph, "")) }
+        return mergeAdjacentParagraphs(blocks).ifEmpty { listOf(NoteBlock(newId(0), NoteBlockType.Paragraph, "")) }
+    }
+
+    /**
+     * Paragraph blocks next to each other become one paragraph with line breaks (keeping the first one's
+     * id). Otherwise a blank line read back from a Doc is an empty block of its own, which the editor
+     * shows as an extra blank line, and the split can't be backspaced through. The plain text is unchanged.
+     */
+    fun mergeAdjacentParagraphs(blocks: List<NoteBlock>): List<NoteBlock> {
+        val out = ArrayList<NoteBlock>(blocks.size)
+        for (b in blocks) {
+            val last = out.lastOrNull()
+            if (last != null && last.type == NoteBlockType.Paragraph && b.type == NoteBlockType.Paragraph) {
+                out[out.lastIndex] = last.copy(text = last.text + "\n" + b.text)
+            } else {
+                out += b
+            }
+        }
+        return out
     }
 
     /**
