@@ -386,21 +386,13 @@ private fun Modifier.onBackspaceWhenEmpty(isEmpty: () -> Boolean, action: () -> 
     }
 
 /**
- * The editor scrolls only for small targets (the caret, a one-line row): a tall paragraph asking to be
- * shown whole (on focus, or when the keyboard shrinks the editor) is ignored, so the view doesn't jump
- * to that paragraph's top or bottom. The scroll is the least needed to show the target.
+ * The editor ignores the text fields' own "bring into view" requests (on focus, on typing, and when the
+ * keyboard shrinks the editor): [CaretScroller] does all of that scrolling itself, so opening the
+ * keyboard is a single motion rather than the system's scroll followed by a correction.
  */
 @OptIn(ExperimentalFoundationApi::class)
-private class CaretOnlyBringIntoView(private val maxTargetPx: Float) : BringIntoViewSpec {
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        if (size > maxTargetPx) return 0f
-        val trailing = offset + size
-        return when {
-            offset >= 0f && trailing <= containerSize -> 0f
-            offset < 0f -> offset
-            else -> minOf(trailing - containerSize, offset)
-        }
-    }
+private object NoAutoScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 
 /** Scrolls the note editor so a caret is on screen; [viewport] is the editor's visible area. */
@@ -557,7 +549,6 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val noteToolbar = remember(baseToolbar) { NoteTextToolbar(baseToolbar) }
-    val caretSpec = with(LocalDensity.current) { remember(this) { CaretOnlyBringIntoView(120.dp.toPx()) } }
     val editorScroll = rememberScrollState()
     val caretScroller = remember(editorScroll) { CaretScroller(editorScroll) }
     /** Text this editor last sent per block: until the note state catches up, the field keeps its own value (and caret). */
@@ -778,7 +769,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         // Writing canvas
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalTextToolbar provides noteToolbar,
-            LocalBringIntoViewSpec provides caretSpec,
+            LocalBringIntoViewSpec provides NoAutoScroll,
             LocalCaretScroller provides caretScroller,
         ) {
         Column(
