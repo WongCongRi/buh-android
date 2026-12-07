@@ -77,6 +77,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        // lifecycle 2.9's NullSafeMutableLiveData check crashes AGP 8.7's lint (IncompatibleClassChangeError).
+        disable += "NullSafeMutableLiveData"
+    }
     buildFeatures {
         compose = true
         buildConfig = true
