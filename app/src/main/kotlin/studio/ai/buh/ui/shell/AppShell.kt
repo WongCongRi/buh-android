@@ -12,10 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationTarget
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -69,16 +66,12 @@ const val INNER_BREAKPOINT_DP = 560
 
 private data class Tab(val id: String, val screen: ScreenId?, val label: String, val icon: ImageVector, val iconLarge: Boolean = false)
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
     val c = Buh.colors
     val inner = LocalConfiguration.current.screenWidthDp >= INNER_BREAKPOINT_DP
     val today = remember(state.todayKey) { DateKeys.parse(state.todayKey) }
-    // The keyboard's final height, not its animated one: the layout resizes once when the keyboard opens
-    // (and the bottom bar hides in that same frame) instead of every frame, so scroll positions don't jump.
-    val imeTarget = WindowInsets.imeAnimationTarget
-    val imeVisible = imeTarget.getBottom(LocalDensity.current) > 0
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var moreOpen by rememberSaveable { mutableStateOf(false) }
 
     BackHandler {
@@ -149,7 +142,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
     val coverNoteEditing = state.activeScreen == ScreenId.Notes && state.noteEditing
     val showFloatingFab = showFab && !inner && state.activeScreen != ScreenId.Agent && !coverSheetOpen && !coverNoteEditing
 
-    Box(Modifier.fillMaxSize().background(c.surface).windowInsetsPadding(WindowInsets.safeDrawing.exclude(WindowInsets.ime).union(imeTarget))) {
+    Box(Modifier.fillMaxSize().background(c.surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.fillMaxSize()) {
             // App brand bar
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

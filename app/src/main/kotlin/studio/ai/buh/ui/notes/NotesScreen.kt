@@ -5,13 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.imeAnimationTarget
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -395,7 +397,27 @@ private class CaretOnlyBringIntoView(private val maxTargetPx: Float) : BringInto
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+/** Scrolls the note editor so a caret is on screen; [viewport] is the editor's visible area. */
+private class CaretScroller(val scroll: ScrollState) {
+    var viewport: LayoutCoordinates? = null
+
+    suspend fun reveal(field: LayoutCoordinates, caret: Rect, margin: Float) {
+        val vp = viewport ?: return
+        if (!vp.isAttached || !field.isAttached) return
+        val top = vp.localPositionOf(field, Offset(0f, caret.top)).y - margin
+        val bottom = vp.localPositionOf(field, Offset(0f, caret.bottom)).y + margin
+        val h = vp.size.height.toFloat()
+        val d = when {
+            top < 0f -> top
+            bottom > h -> minOf(bottom - h, top)
+            else -> 0f
+        }
+        if (d != 0f) scroll.animateScrollBy(d)
+    }
+}
+
+private val LocalCaretScroller = androidx.compose.runtime.staticCompositionLocalOf<CaretScroller?> { null }
+
 @Composable
 private fun PlaceholderField(
     value: TextFieldValue,
@@ -409,22 +431,23 @@ private fun PlaceholderField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val hold = remember { HoldOnDoubleTap() }
-    // Keep the caret (not the whole field) in view: after typing, moving it, or the keyboard opening.
-    val bring = remember { BringIntoViewRequester() }
+    // Keep the caret (not the whole field) in view: after typing, moving it, and once the keyboard is up.
+    val scroller = LocalCaretScroller.current
     val layout = remember { arrayOfNulls<TextLayoutResult>(1) }
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val imeTarget = WindowInsets.imeAnimationTarget.getBottom(density)
-    LaunchedEffect(focused, value.text, value.selection, imeTarget) {
-        if (!focused) return@LaunchedEffect
-        withFrameNanos { } // let the new text (and a resized editor) lay out first
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(focused, value.text, value.selection, imeBottom) {
+        if (!focused || scroller == null) return@LaunchedEffect
+        // Restarted every frame while the keyboard slides, so this runs once it has stopped (and laid out).
+        delay(80)
         val l = layout[0] ?: return@LaunchedEffect
+        val c = coords[0] ?: return@LaunchedEffect
         val end = value.selection.end
         val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
             .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
-        val r = l.getCursorRect(mapped)
-        val m = with(density) { 16.dp.toPx() }
-        bring.bringIntoView(Rect(r.left, r.top - m, r.right + 1f, r.bottom + m))
+        scroller.reveal(c, l.getCursorRect(mapped), with(density) { 40.dp.toPx() })
     }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -442,7 +465,7 @@ private fun PlaceholderField(
                 visualTransformation = visualTransformation,
                 onTextLayout = { layout[0] = it },
                 modifier = Modifier.fillMaxWidth()
-                    .bringIntoViewRequester(bring)
+                    .onGloballyPositioned { coords[0] = it }
                     .onFocusChanged { focused = it.isFocused }
                     .doubleTapHolds(value, onValueChange, hold),
             )
@@ -486,6 +509,8 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val noteToolbar = remember(baseToolbar) { NoteTextToolbar(baseToolbar) }
     val caretSpec = with(LocalDensity.current) { remember(this) { CaretOnlyBringIntoView(120.dp.toPx()) } }
+    val editorScroll = rememberScrollState()
+    val caretScroller = remember(editorScroll) { CaretScroller(editorScroll) }
     /** Text this editor last sent per block: until the note state catches up, the field keeps its own value (and caret). */
     val sent = remember { mutableMapOf<String, String>() }
 
@@ -705,8 +730,13 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalTextToolbar provides noteToolbar,
             LocalBringIntoViewSpec provides caretSpec,
+            LocalCaretScroller provides caretScroller,
         ) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth()
+                .onGloballyPositioned { caretScroller.viewport = it }
+                .verticalScroll(editorScroll).padding(14.dp),
+        ) {
             PlaceholderField(
                 value = title,
                 onValueChange = { v ->
