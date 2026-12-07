@@ -91,6 +91,8 @@ data class GoogleSyncMeta(
     /** local event id → Google event id */
     val eventBase: Map<String, String> = emptyMap(),
     val createdEvents: Map<String, String> = emptyMap(),
+    /** local ids of Google events edited here, patched in Google on the next run */
+    val pendingEventEdits: List<String> = emptyList(),
     // ---- notes → Google Docs in "buh. Notes" on Drive ----
     val driveNotes: Boolean = false,
     val driveRootId: String? = null,
@@ -156,6 +158,14 @@ object GoogleSync {
     val isConnected: Boolean get() = meta.connected
     val autoPush: Boolean get() = meta.connected && meta.autoPush
     val lastSyncedAtMs: Long? get() = meta.lastSyncedAtMs
+
+    /** A Google event was edited in buh.: send it on the next run (and keep the local copy until then). */
+    @Synchronized
+    fun markEventEdited(localId: String) {
+        if (!::appContext.isInitialized || localId in meta.pendingEventEdits) return
+        meta = meta.copy(pendingEventEdits = meta.pendingEventEdits + localId)
+        saveMeta()
+    }
 
     private fun saveMeta() {
         runCatching {
@@ -326,6 +336,7 @@ object GoogleSync {
         }
         if (s.settings.googleCalendarSync) {
             if (events.any { GoogleMapping.isOffline(it.googleEventId) }) return true
+            if (meta.pendingEventEdits.isNotEmpty()) return true
             val ids = events.mapTo(HashSet()) { it.id }
             if (meta.eventBase.keys.any { it !in ids }) return true
         }
@@ -528,6 +539,29 @@ object GoogleSync {
             }
         }
 
+        // Edits made in buh. to existing Google events.
+        for (localId in meta.pendingEventEdits.toList()) {
+            val ev = host.read().events.firstOrNull { it.id == localId }
+            val gid = ev?.googleEventId
+            if (ev == null || ev.source != ItemSource.Google || gid == null || GoogleMapping.isOffline(gid)) {
+                // Gone, or not created yet (it's created with its current content).
+                meta = meta.copy(pendingEventEdits = meta.pendingEventEdits - localId)
+                continue
+            }
+            try {
+                val full = GoogleMapping.eventBody(ev, zone)
+                // Keep the event's own description; an instance of a series can't carry a recurrence rule.
+                val patch = kotlinx.serialization.json.JsonObject(
+                    full.filterKeys { it != "description" && (ev.recurringEventId == null || it != "recurrence") },
+                )
+                api.patchEvent(gid, patch)
+                meta = meta.copy(pendingEventEdits = meta.pendingEventEdits - localId)
+            } catch (e: GoogleApiException) {
+                // retried next run
+            }
+        }
+        saveMeta()
+
         val liveIds = host.read().events.filter { it.source == ItemSource.Google }.mapTo(HashSet()) { it.id }
         val gone = meta.eventBase.filterKeys { it !in liveIds }
         if (gone.size > 3 && gone.size == meta.eventBase.size) return
@@ -607,7 +641,12 @@ object GoogleSync {
                 .associateBy { it.googleEventId }
             val mirrored = remote
                 .filter { it.googleEventId !in pendingDeleteGids }
-                .map { r -> localByGid[r.googleEventId]?.let { r.copy(id = it.id) } ?: r }
+                .map { r ->
+                    localByGid[r.googleEventId]?.let { local ->
+                        // An edit here that hasn't reached Google yet wins over the remote copy.
+                        if (local.id in meta.pendingEventEdits) local else r.copy(id = local.id)
+                    } ?: r
+                }
             val unsent = s.events.filter { it.source == ItemSource.Google && GoogleMapping.isOffline(it.googleEventId) }
             val local = s.events.filter { it.source != ItemSource.Google }
             newBase = mirrored.associate { it.id to it.googleEventId!! } + pendingDeletes

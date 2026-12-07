@@ -57,6 +57,7 @@ import studio.ai.buh.model.NoteBlock
 import studio.ai.buh.model.NoteBlockType
 import studio.ai.buh.model.NoteItem
 import studio.ai.buh.model.RecurrenceRule
+import studio.ai.buh.model.ReminderMode
 import studio.ai.buh.model.ScreenId
 import studio.ai.buh.model.TaskItem
 import studio.ai.buh.model.TimeFormat
@@ -685,7 +686,14 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateTask(task: TaskItem) = _state.update { s ->
-        s.copy(tasks = s.tasks.map { if (it.id == task.id) task else it })
+        val old = s.tasks.firstOrNull { it.id == task.id }
+        // A new day or time re-arms reminders that follow the task ("At time", "15m before"…), so a lapsed
+        // task moved to later reminds again at its new time.
+        val rescheduled = old != null && (old.dateKey != task.dateKey || old.timeLabel != task.timeLabel || old.isInbox != task.isInbox)
+        val next = if (rescheduled) {
+            task.copy(reminders = task.reminders?.map { r -> if (r.mode == ReminderMode.Relative) r.copy(firedAt = null) else r })
+        } else task
+        s.copy(tasks = s.tasks.map { if (it.id == task.id) next else it })
     }
 
     /** Google Tasks ask for confirmation first (requirement: prompts only for Google deletes). */
@@ -741,6 +749,32 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         val toGoogle = GoogleSync.autoPush && _state.value.settings.googleCalendarSync
         val saved = if (toGoogle) GoogleSync.asGoogleEvent(event) else event
         _state.update { it.copy(events = it.events + saved) }
+    }
+
+    /** Edit a block. [startTime24] null = all-day: keep its span, move it to [dateKey]. Google events are patched in Google. */
+    fun updateEvent(id: String, title: String, dateKey: String, startTime24: String?, durationMinutes: Int, calendarName: String) {
+        val old = _state.value.events.firstOrNull { it.id == id } ?: return
+        val updated = if (startTime24 == null || old.startTime == FULL_DAY) {
+            val shift = java.time.temporal.ChronoUnit.DAYS.between(DateKeys.parse(old.dateKey), DateKeys.parse(dateKey))
+            old.copy(
+                title = title.trim(), dateKey = dateKey, calendarName = calendarName,
+                endDateKey = old.endDateKey?.let { DateKeys.toKey(DateKeys.parse(it).plusDays(shift)) },
+            )
+        } else {
+            val startDt = DateKeys.parse(dateKey).atTime(LocalTime.parse(startTime24))
+            val endDt = startDt.plusMinutes(durationMinutes.toLong())
+            val endKey = DateKeys.toKey(endDt.toLocalDate())
+            old.copy(
+                title = title.trim(), dateKey = dateKey, endDateKey = if (endKey != dateKey) endKey else null,
+                startTime = startTime24, endTime = "%02d:%02d".format(java.util.Locale.ROOT, endDt.hour, endDt.minute),
+                durationMinutes = durationMinutes, calendarName = calendarName,
+            )
+        }
+        _state.update { s -> s.copy(events = s.events.map { if (it.id == id) updated else it }) }
+        if (old.source == ItemSource.Google) {
+            GoogleSync.markEventEdited(id)
+            googleSyncNow()
+        }
     }
 
     fun deleteEvent(id: String) {

@@ -103,8 +103,13 @@ private fun Scrim(visible: Boolean, alpha: Float = 0.35f, onClick: () -> Unit) {
 @Composable
 private fun BottomSheetFrame(visible: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val c = Buh.colors
+    // While the sheet slides in or the keyboard opens, the sheet moves up under the finger: a tap aimed
+    // at its text box can land on the backdrop. Ignore backdrop taps until things have settled.
+    val imeBottom = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+    var settledAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(visible, imeBottom) { settledAt = android.os.SystemClock.uptimeMillis() + 450 }
     Box(Modifier.fillMaxSize()) {
-        Scrim(visible, onClick = onDismiss)
+        Scrim(visible, onClick = { if (android.os.SystemClock.uptimeMillis() >= settledAt) onDismiss() })
         AnimatedVisibility(
             visible,
             modifier = Modifier.align(Alignment.BottomCenter),

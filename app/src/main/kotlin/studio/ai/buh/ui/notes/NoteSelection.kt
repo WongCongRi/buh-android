@@ -129,16 +129,14 @@ internal fun Modifier.doubleTapHolds(value: TextFieldValue, onValueChange: (Text
     fun holdAt(local: Offset, tapAt: Long) {
         if (injecting) return
         scope.launch {
-            delay(40) // the field's own tap handling lands first
+            delay(60) // the field's own double tap lands first
+            // Current Compose selects the word itself (handles + menu): nothing to do.
+            if (!current.selection.collapsed) return@launch
             val c = coords?.takeIf { it.isAttached } ?: return@launch
             val p = c.localToRoot(local)
             injecting = true
             holder.fast = true
             try {
-                // The field's built-in double tap leaves a half-made selection (one handle, no menu):
-                // clear it, so the hold below starts clean and we can tell when its selection lands.
-                val v = current
-                if (!v.selection.collapsed) change(v.copy(selection = androidx.compose.ui.text.TextRange(v.selection.min)))
                 withFrameNanos { }
                 withFrameNanos { } // the shorter timeouts and the cleared selection have reached the field
                 // Fallback if they haven't: start the hold only once the real double tap's window is over.

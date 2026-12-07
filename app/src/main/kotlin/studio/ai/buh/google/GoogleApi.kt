@@ -238,6 +238,9 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
     suspend fun insertEvent(body: JsonObject): JsonObject =
         call("POST", "$CALENDAR/calendars/primary/events", body) ?: throw GoogleApiException(500, "Empty Google Calendar response")
 
+    suspend fun patchEvent(eventId: String, body: JsonObject): JsonObject? =
+        call("PATCH", "$CALENDAR/calendars/primary/events/${enc(eventId)}", body, okMissing = true)
+
     suspend fun deleteEvent(eventId: String) {
         call("DELETE", "$CALENDAR/calendars/primary/events/${enc(eventId)}", okMissing = true)
     }

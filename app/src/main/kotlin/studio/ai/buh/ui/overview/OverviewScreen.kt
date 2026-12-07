@@ -98,6 +98,8 @@ class OverviewActions(
     val onSetCalendarExpanded: (Boolean) -> Unit,
     val onAddBlock: (title: String, dateKey: String, start24: String, minutes: Int, calendar: String) -> Unit,
     val onDeleteEvent: (String) -> Unit,
+    /** Edit a block: start24 is null for an all-day event (its time isn't changed). */
+    val onUpdateEvent: (id: String, title: String, dateKey: String, start24: String?, minutes: Int, calendar: String) -> Unit,
     val onConvertEvent: (CalendarEvent) -> Unit,
     val onOpenNote: (String) -> Unit,
 )
@@ -654,31 +656,43 @@ private val DURATION_PRESETS = listOf("15m" to 15, "30m" to 30, "1h" to 60, "2h"
 private fun ScheduleSection(state: UiState, dayEvents: List<CalendarEvent>, timeFormat: TimeFormat, actions: OverviewActions) {
     val c = Buh.colors
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.LaunchedEffect(state.addBlockRequest) {
-        if (state.addBlockRequest > 0) showAdd = true
+        if (state.addBlockRequest > 0) {
+            editingId = null
+            showAdd = true
+        }
     }
+    val editing = editingId?.let { id -> state.events.firstOrNull { it.id == id } }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Schedule", style = bodyStyle(13.5f, c.text700, FontWeight.SemiBold, Leading.TIGHT))
             Text("  · buh. Cloud", style = bodyStyle(12f, c.text400, leading = Leading.TIGHT), maxLines = 1)
             Spacer(Modifier.weight(1f))
-            Chip("Block", ChipTone.AccentSoft, { showAdd = !showAdd }, size = 12.5f,
+            Chip("Block", ChipTone.AccentSoft, { editingId = null; showAdd = !showAdd }, size = 12.5f,
                 padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), leadingIcon = Lucide.Plus)
         }
-        if (showAdd) {
-            AddBlockForm(state, timeFormat, onCancel = { showAdd = false }) { title, start, minutes, cal ->
-                actions.onAddBlock(title, state.selectedDateKey, start, minutes, cal)
+        if (editing != null) {
+            androidx.compose.runtime.key(editing.id) {
+                BlockForm(state, timeFormat, initial = editing, onCancel = { editingId = null }) { title, date, start, minutes, cal ->
+                    actions.onUpdateEvent(editing.id, title, date, start, minutes, cal)
+                    editingId = null
+                }
+            }
+        } else if (showAdd) {
+            BlockForm(state, timeFormat, initial = null, onCancel = { showAdd = false }) { title, date, start, minutes, cal ->
+                actions.onAddBlock(title, date, start ?: "09:00", minutes, cal)
                 showAdd = false
             }
         }
         RowsCard(dayEvents, empty = { CardEmpty("Open day — no scheduled blocks.", 13f) }) { ev ->
-            EventRow(ev, timeFormat, actions)
+            EventRow(ev, timeFormat, actions) { showAdd = false; editingId = ev.id }
         }
     }
 }
 
 @Composable
-private fun EventRow(ev: CalendarEvent, timeFormat: TimeFormat, actions: OverviewActions) {
+private fun EventRow(ev: CalendarEvent, timeFormat: TimeFormat, actions: OverviewActions, onEdit: () -> Unit) {
     val c = Buh.colors
     val end = ev.endDateKey
     val multiDay = end != null && end > ev.dateKey
@@ -691,7 +705,7 @@ private fun EventRow(ev: CalendarEvent, timeFormat: TimeFormat, actions: Overvie
         else -> "$start–$endLabel" + if (ev.durationMinutes > 0) " (${DateLabels.formatDurationLabel(ev.durationMinutes)})" else ""
     }
     Row(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().plainClickable(onClick = onEdit).padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val timeWidth = if (timeFormat == TimeFormat.H12 && ev.startTime != FULL_DAY) 64.dp else 44.dp
@@ -714,25 +728,40 @@ private fun EventRow(ev: CalendarEvent, timeFormat: TimeFormat, actions: Overvie
     }
 }
 
+/**
+ * New block or edit an existing one ([initial]): title, day, start, duration (presets or an end time
+ * for any length) and calendar. All-day events keep their all-day span; only title, day and calendar change.
+ */
 @Composable
-private fun AddBlockForm(
+private fun BlockForm(
     state: UiState,
     timeFormat: TimeFormat,
+    initial: CalendarEvent?,
     onCancel: () -> Unit,
-    onSave: (title: String, start24: String, minutes: Int, calendar: String) -> Unit,
+    onSave: (title: String, dateKey: String, start24: String?, minutes: Int, calendar: String) -> Unit,
 ) {
     val c = Buh.colors
     val context = LocalContext.current
-    var title by rememberSaveable { mutableStateOf("") }
+    val allDay = initial?.startTime == FULL_DAY
+    var title by rememberSaveable { mutableStateOf(initial?.title ?: "") }
+    var dateKey by rememberSaveable { mutableStateOf(initial?.dateKey ?: state.selectedDateKey) }
     val nextHour = LocalTime.now().plusHours(1).withMinute(0)
-    var start by rememberSaveable { mutableStateOf("%02d:00".format(java.util.Locale.ROOT, nextHour.hour)) }
-    var minutes by rememberSaveable { mutableIntStateOf(60) }
-    var calendar by rememberSaveable { mutableStateOf(state.taskLists.firstOrNull() ?: "Personal") }
+    var start by rememberSaveable {
+        mutableStateOf(initial?.startTime?.takeIf { !allDay } ?: "%02d:00".format(java.util.Locale.ROOT, nextHour.hour))
+    }
+    var minutes by rememberSaveable { mutableIntStateOf(initial?.durationMinutes?.takeIf { it > 0 } ?: 60) }
+    var calendar by rememberSaveable { mutableStateOf(initial?.calendarName ?: state.taskLists.firstOrNull() ?: "Personal") }
+    val startTime = runCatching { LocalTime.parse(start) }.getOrElse { LocalTime.of(9, 0) }
+    val endTime = startTime.plusMinutes(minutes.toLong())
+    val end24 = "%02d:%02d".format(java.util.Locale.ROOT, endTime.hour, endTime.minute)
+    val pickerPad = Modifier.clip(Buh.shapes.button).background(c.subtle)
+    val mono = bodyStyle(12.5f, c.text900, family = BuhFonts.mono, tabular = true)
 
     Column(
         Modifier.fillMaxWidth().clip(Buh.shapes.card).background(c.card).border(1.dp, c.cardBorder, Buh.shapes.card).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (initial != null) Text("Edit block", style = bodyStyle(13f, c.text700, FontWeight.SemiBold, Leading.TIGHT))
         Box(Modifier.fillMaxWidth().clip(Buh.shapes.button).background(c.subtle).padding(horizontal = 10.dp, vertical = 8.dp)) {
             if (title.isEmpty()) Text("Block title", style = bodyStyle(14f, c.text400))
             BasicTextField(
@@ -740,24 +769,51 @@ private fun AddBlockForm(
                 textStyle = bodyStyle(14f, c.text900), modifier = Modifier.fillMaxWidth(),
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Starts", style = bodyStyle(12f, c.text500, FontWeight.Medium))
-            Box(
-                Modifier.clip(Buh.shapes.button).background(c.subtle).plainClickable {
-                    val t = LocalTime.parse(start)
-                    TimePickerDialog(context, { _, h, m -> start = "%02d:%02d".format(java.util.Locale.ROOT, h, m) }, t.hour, t.minute, timeFormat == TimeFormat.H24).show()
-                }.padding(horizontal = 8.dp, vertical = 6.dp),
-            ) {
-                Text(TimeFormats.formatTimeDisplay(start, timeFormat), style = bodyStyle(12.5f, c.text900, family = BuhFonts.mono, tabular = true))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Day", style = bodyStyle(12f, c.text500, FontWeight.Medium))
+                Box(
+                    pickerPad.plainClickable {
+                        val d = DateKeys.parse(dateKey)
+                        android.app.DatePickerDialog(context, { _, y, m, day -> dateKey = DateKeys.toKey(LocalDate.of(y, m + 1, day)) }, d.year, d.monthValue - 1, d.dayOfMonth).show()
+                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                ) { Text(DateLabels.formatDDMMM(dateKey), style = mono) }
+            }
+            if (allDay) {
+                Text("All day", style = bodyStyle(12f, c.text500, FontWeight.Medium), modifier = Modifier.padding(top = 6.dp))
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Starts", style = bodyStyle(12f, c.text500, FontWeight.Medium))
+                    Box(
+                        pickerPad.plainClickable {
+                            TimePickerDialog(context, { _, h, m -> start = "%02d:%02d".format(java.util.Locale.ROOT, h, m) }, startTime.hour, startTime.minute, timeFormat == TimeFormat.H24).show()
+                        }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) { Text(TimeFormats.formatTimeDisplay(start, timeFormat), style = mono) }
+                    Text("Ends", style = bodyStyle(12f, c.text500, FontWeight.Medium))
+                    Box(
+                        pickerPad.plainClickable {
+                            TimePickerDialog(context, { _, h, m ->
+                                // Any end time: past midnight when it's not after the start.
+                                val diff = (h * 60 + m) - (startTime.hour * 60 + startTime.minute)
+                                minutes = if (diff > 0) diff else diff + 1440
+                            }, endTime.hour, endTime.minute, timeFormat == TimeFormat.H24).show()
+                        }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) { Text(TimeFormats.formatTimeDisplay(end24, timeFormat), style = mono) }
+                }
+            }
+        }
+        if (!allDay) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((label, m) in DURATION_PRESETS) {
+                    Chip(label, if (minutes == m) ChipTone.Accent else ChipTone.Subtle, { minutes = m }, tabular = true)
+                }
+                if (DURATION_PRESETS.none { it.second == minutes }) {
+                    Chip(DateLabels.formatDurationLabel(minutes), ChipTone.Accent, {}, tabular = true)
+                }
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((label, m) in DURATION_PRESETS) {
-                Chip(label, if (minutes == m) ChipTone.Accent else ChipTone.Subtle, { minutes = m }, tabular = true)
-            }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (list in state.taskLists) {
+            for (list in (state.taskLists + listOfNotNull(initial?.calendarName)).distinct()) {
                 Chip(list, if (calendar == list) ChipTone.AccentSoftBordered else ChipTone.Subtle, { calendar = list })
             }
         }
@@ -766,9 +822,9 @@ private fun AddBlockForm(
             Chip("Cancel", ChipTone.Subtle, onCancel, size = 13f, padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp))
             Spacer(Modifier.width(8.dp))
             Chip(
-                "Add block",
+                if (initial != null) "Save" else "Add block",
                 ChipTone.Accent,
-                { if (title.isNotBlank()) onSave(title, start, minutes, calendar) },
+                { if (title.isNotBlank()) onSave(title, dateKey, if (allDay) null else start, minutes, calendar) },
                 size = 13f,
                 padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             )
