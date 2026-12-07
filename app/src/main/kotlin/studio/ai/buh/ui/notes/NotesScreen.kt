@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalDensity
@@ -401,15 +403,24 @@ private class CaretOnlyBringIntoView(private val maxTargetPx: Float) : BringInto
 private class CaretScroller(val scroll: ScrollState) {
     var viewport: LayoutCoordinates? = null
 
-    suspend fun reveal(field: LayoutCoordinates, caret: Rect, margin: Float) {
+    /**
+     * Measured in window coordinates against what's really visible: the editor's on-screen area, cut off
+     * at the top of the keyboard ([imeBottom] px up from the window's bottom) in case the layout hasn't
+     * shrunk for it.
+     */
+    suspend fun reveal(field: LayoutCoordinates, caret: Rect, margin: Float, imeBottom: Int) {
         val vp = viewport ?: return
         if (!vp.isAttached || !field.isAttached) return
-        val top = vp.localPositionOf(field, Offset(0f, caret.top)).y - margin
-        val bottom = vp.localPositionOf(field, Offset(0f, caret.bottom)).y + margin
-        val h = vp.size.height.toFloat()
+        val area = vp.boundsInWindow()
+        val windowHeight = vp.findRootCoordinates().size.height.toFloat()
+        val visibleTop = area.top
+        val visibleBottom = minOf(area.bottom, windowHeight - imeBottom)
+        if (visibleBottom - visibleTop < 2 * margin) return
+        val top = field.localToWindow(Offset(0f, caret.top)).y - margin
+        val bottom = field.localToWindow(Offset(0f, caret.bottom)).y + margin
         val d = when {
-            top < 0f -> top
-            bottom > h -> minOf(bottom - h, top)
+            top < visibleTop -> top - visibleTop
+            bottom > visibleBottom -> minOf(bottom - visibleBottom, top - visibleTop)
             else -> 0f
         }
         if (d != 0f) scroll.animateScrollBy(d)
@@ -438,16 +449,26 @@ private fun PlaceholderField(
     var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
+    val view = androidx.compose.ui.platform.LocalView.current
+    /** The keyboard's height right now, straight from the window (falls back to Compose's value). */
+    fun imeBottomNow(): Int {
+        return androidx.core.view.ViewCompat.getRootWindowInsets(view)
+            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: imeBottom
+    }
     LaunchedEffect(focused, value.text, value.selection, imeBottom) {
         if (!focused || scroller == null) return@LaunchedEffect
         // Restarted every frame while the keyboard slides, so this runs once it has stopped (and laid out).
-        delay(80)
-        val l = layout[0] ?: return@LaunchedEffect
-        val c = coords[0] ?: return@LaunchedEffect
+        delay(120)
         val end = value.selection.end
-        val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
-            .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
-        scroller.reveal(c, l.getCursorRect(mapped), with(density) { 40.dp.toPx() })
+        // Twice: once settled, and again in case the keyboard or layout was still catching up.
+        repeat(2) { pass ->
+            if (pass == 1) delay(250)
+            val l = layout[0] ?: return@LaunchedEffect
+            val c = coords[0] ?: return@LaunchedEffect
+            val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
+                .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
+            scroller.reveal(c, l.getCursorRect(mapped), with(density) { 40.dp.toPx() }, imeBottomNow())
+        }
     }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
