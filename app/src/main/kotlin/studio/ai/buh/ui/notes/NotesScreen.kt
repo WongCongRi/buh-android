@@ -1,7 +1,20 @@
 package studio.ai.buh.ui.notes
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -364,6 +377,25 @@ private fun Modifier.onBackspaceWhenEmpty(isEmpty: () -> Boolean, action: () -> 
         }
     }
 
+/**
+ * The editor scrolls only for small targets (the caret, a one-line row): a tall paragraph asking to be
+ * shown whole (on focus, or when the keyboard shrinks the editor) is ignored, so the view doesn't jump
+ * to that paragraph's top or bottom. The scroll is the least needed to show the target.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private class CaretOnlyBringIntoView(private val maxTargetPx: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        if (size > maxTargetPx) return 0f
+        val trailing = offset + size
+        return when {
+            offset >= 0f && trailing <= containerSize -> 0f
+            offset < 0f -> offset
+            else -> minOf(trailing - containerSize, offset)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PlaceholderField(
     value: TextFieldValue,
@@ -377,6 +409,23 @@ private fun PlaceholderField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val hold = remember { HoldOnDoubleTap() }
+    // Keep the caret (not the whole field) in view: after typing, moving it, or the keyboard opening.
+    val bring = remember { BringIntoViewRequester() }
+    val layout = remember { arrayOfNulls<TextLayoutResult>(1) }
+    var focused by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val imeTarget = WindowInsets.imeAnimationTarget.getBottom(density)
+    LaunchedEffect(focused, value.text, value.selection, imeTarget) {
+        if (!focused) return@LaunchedEffect
+        withFrameNanos { } // let the new text (and a resized editor) lay out first
+        val l = layout[0] ?: return@LaunchedEffect
+        val end = value.selection.end
+        val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
+            .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
+        val r = l.getCursorRect(mapped)
+        val m = with(density) { 16.dp.toPx() }
+        bring.bringIntoView(Rect(r.left, r.top - m, r.right + 1f, r.bottom + m))
+    }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
             Text(placeholder, style = style.copy(color = placeholderColor, textDecoration = null), maxLines = 1)
@@ -391,7 +440,11 @@ private fun PlaceholderField(
                 keyboardOptions = if (singleLine) KeyboardOptions(imeAction = ImeAction.Next) else KeyboardOptions.Default,
                 keyboardActions = keyboardActions,
                 visualTransformation = visualTransformation,
-                modifier = Modifier.fillMaxWidth().doubleTapHolds(value, onValueChange, hold),
+                onTextLayout = { layout[0] = it },
+                modifier = Modifier.fillMaxWidth()
+                    .bringIntoViewRequester(bring)
+                    .onFocusChanged { focused = it.isFocused }
+                    .doubleTapHolds(value, onValueChange, hold),
             )
         }
     }
@@ -410,6 +463,7 @@ private fun NoteEditor(note: NoteItem?, folders: List<String>, showBack: Boolean
     key(note.id) { EditorBody(note, folders, showBack, focusTitle, actions) }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean, focusTitle: Boolean, actions: NoteActions) {
     val c = Buh.colors
@@ -431,11 +485,20 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val noteToolbar = remember(baseToolbar) { NoteTextToolbar(baseToolbar) }
+    val caretSpec = with(LocalDensity.current) { remember(this) { CaretOnlyBringIntoView(120.dp.toPx()) } }
+    /** Text this editor last sent per block: until the note state catches up, the field keeps its own value (and caret). */
+    val sent = remember { mutableMapOf<String, String>() }
 
     fun requester(id: String) = requesters.getOrPut(id) { FocusRequester() }
     fun valueOf(b: NoteBlock): TextFieldValue {
-        val v = fields[b.id]
-        return if (v != null && v.text == b.text) v else TextFieldValue(b.text, TextRange(b.text.length))
+        val v = fields[b.id] ?: return TextFieldValue(b.text, TextRange(b.text.length))
+        if (v.text == b.text) {
+            sent.remove(b.id)
+            return v
+        }
+        if (v.text == sent[b.id]) return v
+        // Changed elsewhere (e.g. from Drive): keep the caret where it was instead of jumping to the end.
+        return TextFieldValue(b.text, TextRange(v.selection.start.coerceAtMost(b.text.length), v.selection.end.coerceAtMost(b.text.length)))
     }
     fun commit(blocks: List<NoteBlock>) = actions.onUpdate(note.copy(blocks = blocks, updatedAt = "Edited just now"))
     fun updateBlock(id: String, f: (NoteBlock) -> NoteBlock) = commit(note.blocks.map { if (it.id == id) f(it) else it })
@@ -639,7 +702,10 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         Hairline()
 
         // Writing canvas
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides noteToolbar) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalTextToolbar provides noteToolbar,
+            LocalBringIntoViewSpec provides caretSpec,
+        ) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
             PlaceholderField(
                 value = title,
@@ -670,7 +736,10 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                 if (wholeNote && nv.selection != TextRange(0, nv.text.length)) exitWholeNote(block.id)
                                 fields[block.id] = nv
                                 activeBlockId = block.id
-                                if (nv.text != block.text) updateBlock(block.id) { it.copy(text = nv.text) }
+                                if (nv.text != block.text) {
+                                    sent[block.id] = nv.text
+                                    updateBlock(block.id) { it.copy(text = nv.text) }
+                                }
                             }
                         }
                         val fieldMod = Modifier
