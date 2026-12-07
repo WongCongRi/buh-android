@@ -6,7 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -404,21 +406,13 @@ private class CaretOnlyBringIntoView(private val maxTargetPx: Float) : BringInto
 /** Scrolls the note editor so a caret is on screen; [viewport] is the editor's visible area. */
 private class CaretScroller(val scroll: ScrollState) {
     var viewport: LayoutCoordinates? = null
-        set(value) {
-            field = value
-            viewportHeight = value?.size?.height ?: 0
-        }
-
-    /** Observed by the fields, so they re-check the caret the same frame the editor resizes for the keyboard. */
-    var viewportHeight by androidx.compose.runtime.mutableIntStateOf(0)
-        private set
 
     /**
-     * Measured in window coordinates against what's really visible: the editor's on-screen area, cut off
-     * at the top of the keyboard ([imeBottom] px up from the window's bottom) in case the layout hasn't
-     * shrunk for it.
+     * Measured in window coordinates against what will be visible: the editor's on-screen area, cut off
+     * at the top of the keyboard ([imeBottom] px up from the window's bottom, its final height). With
+     * [animate] the scroll runs alongside the keyboard's slide-in, so the line rises with it.
      */
-    suspend fun reveal(field: LayoutCoordinates, caret: Rect, margin: Float, imeBottom: Int) {
+    suspend fun reveal(field: LayoutCoordinates, caret: Rect, margin: Float, imeBottom: Int, animate: Boolean) {
         val vp = viewport ?: return
         if (!vp.isAttached || !field.isAttached) return
         val area = vp.boundsInWindow()
@@ -433,12 +427,32 @@ private class CaretScroller(val scroll: ScrollState) {
             bottom > visibleBottom -> minOf(bottom - visibleBottom, top - visibleTop)
             else -> 0f
         }
-        // Immediate (not animated), so the caret moves up together with the keyboard as it slides in.
-        if (d != 0f) scroll.scrollBy(d)
+        if (d == 0f) return
+        if (animate) {
+            scroll.animateScrollBy(d, androidx.compose.animation.core.tween(KEYBOARD_SLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        } else {
+            scroll.scrollBy(d)
+        }
     }
 }
 
-private val LocalCaretScroller = androidx.compose.runtime.staticCompositionLocalOf<CaretScroller?> { null }
+/** About how long Android's keyboard takes to slide in. */
+private const val KEYBOARD_SLIDE_MS = 280
+
+/**
+ * While the keyboard slides in, the editor shrinks a little each frame; this fills the part it hasn't
+ * shrunk yet, so the scroll to the caret (done once, up front) isn't cut short and nothing moves after.
+ * Its own small scope, so only it recomposes each frame.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeyboardCatchUpSpace() {
+    val density = LocalDensity.current
+    val pending = WindowInsets.imeAnimationTarget.getBottom(density) - WindowInsets.ime.getBottom(density)
+    if (pending > 0) Spacer(Modifier.height(with(density) { pending.toDp() }))
+}
+
+private val LocalCaretScroller =androidx.compose.runtime.staticCompositionLocalOf<CaretScroller?> { null }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -460,21 +474,29 @@ private fun PlaceholderField(
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val imeNow = WindowInsets.ime.getBottom(density)
-    // Where the keyboard will end up: known as soon as it starts opening, so the caret is placed right away.
+    // Where the keyboard will end up: known the moment it starts opening (it changes once, not per frame).
     val imeTarget = WindowInsets.imeAnimationTarget.getBottom(density)
-    val viewportHeight = scroller?.viewportHeight ?: 0
-    // Re-checked on every change (typing, caret moves, each keyboard / editor size step), with no waiting:
-    // only the frame it takes for new text to lay out.
-    LaunchedEffect(focused, value.text, value.selection, imeNow, imeTarget, viewportHeight) {
-        if (!focused || scroller == null) return@LaunchedEffect
-        withFrameNanos { }
-        val l = layout[0] ?: return@LaunchedEffect
-        val c = coords[0] ?: return@LaunchedEffect
+    val margin = with(density) { 40.dp.toPx() }
+    fun caretRect(): Pair<LayoutCoordinates, Rect>? {
+        val l = layout[0] ?: return null
+        val c = coords[0] ?: return null
         val end = value.selection.end
         val mapped = runCatching { visualTransformation.filter(AnnotatedString(value.text)).offsetMapping.originalToTransformed(end) }
             .getOrDefault(end).coerceIn(0, l.layoutInput.text.length)
-        scroller.reveal(c, l.getCursorRect(mapped), with(density) { 40.dp.toPx() }, maxOf(imeNow, imeTarget))
+        return c to l.getCursorRect(mapped)
+    }
+    // Keyboard opening: one scroll, started straight away and timed with the slide-in.
+    LaunchedEffect(focused, imeTarget) {
+        if (!focused || scroller == null || imeTarget == 0) return@LaunchedEffect
+        val (c, r) = caretRect() ?: return@LaunchedEffect
+        scroller.reveal(c, r, margin, imeTarget, animate = true)
+    }
+    // Typing or moving the caret: follow it as soon as the new text is laid out.
+    LaunchedEffect(focused, value.text, value.selection) {
+        if (!focused || scroller == null) return@LaunchedEffect
+        withFrameNanos { }
+        val (c, r) = caretRect() ?: return@LaunchedEffect
+        scroller.reveal(c, r, margin, imeTarget, animate = false)
     }
     Box(modifier) {
         if (value.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -895,6 +917,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
             }
             // Open writing canvas below the blocks: tapping continues in a paragraph.
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).plainClickable { focusDefaultWritingArea() })
+            KeyboardCatchUpSpace()
         }
         }
 
