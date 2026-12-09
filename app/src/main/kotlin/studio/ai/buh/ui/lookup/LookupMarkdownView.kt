@@ -24,6 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -124,25 +128,50 @@ private fun MarkdownTable(t: Block.Table) {
         LookupMarkdown.Align.Right -> TextAlign.End
         LookupMarkdown.Align.Left -> TextAlign.Start
     }
-    Box(Modifier.fillMaxWidth().clip(shape).border(1.dp, c.divider, shape).horizontalScroll(rememberScrollState())) {
-        Column {
-            Row(Modifier.background(c.subtle)) {
+    val cols = t.headers.size
+    if (cols == 0) return
+    val divider = c.divider
+    Box(Modifier.fillMaxWidth().clip(shape).border(1.dp, divider, shape).horizontalScroll(rememberScrollState())) {
+        // One grid: every cell in a column gets the column's width, every cell in a row the row's height.
+        Layout(
+            content = {
                 t.headers.forEachIndexed { i, h ->
                     Text(
                         inlineText(h, c), style = bodyStyle(13f, c.text900, FontWeight.SemiBold, Leading.SNUG), textAlign = align(t.alignments[i]),
-                        modifier = Modifier.widthIn(min = 72.dp, max = 220.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.background(c.subtle).padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
-            }
-            t.rows.forEach { row ->
-                Hairline()
-                Row {
-                    row.forEachIndexed { i, cell ->
+                t.rows.forEach { row ->
+                    for (i in 0 until cols) {
                         Text(
-                            inlineText(cell, c), style = bodyStyle(13f, c.text700, leading = Leading.SNUG), textAlign = align(t.alignments[i]),
-                            modifier = Modifier.widthIn(min = 72.dp, max = 220.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                            inlineText(row.getOrElse(i) { "" }, c), style = bodyStyle(13f, c.text700, leading = Leading.SNUG), textAlign = align(t.alignments[i]),
+                            modifier = Modifier
+                                .drawBehind { drawLine(divider, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
+                }
+            },
+        ) { measurables, _ ->
+            val rowCount = measurables.size / cols
+            val minW = 72.dp.roundToPx()
+            val maxW = 220.dp.roundToPx()
+            val widths = IntArray(cols) { col ->
+                (0 until rowCount).maxOf { r -> measurables[r * cols + col].maxIntrinsicWidth(Constraints.Infinity) }.coerceIn(minW, maxW)
+            }
+            val heights = IntArray(rowCount) { r ->
+                (0 until cols).maxOf { col -> measurables[r * cols + col].minIntrinsicHeight(widths[col]) }
+            }
+            val placeables = measurables.mapIndexed { i, m -> m.measure(Constraints.fixed(widths[i % cols], heights[i / cols])) }
+            layout(widths.sum(), heights.sum()) {
+                var y = 0
+                for (r in 0 until rowCount) {
+                    var x = 0
+                    for (col in 0 until cols) {
+                        placeables[r * cols + col].place(x, y)
+                        x += widths[col]
+                    }
+                    y += heights[r]
                 }
             }
         }
