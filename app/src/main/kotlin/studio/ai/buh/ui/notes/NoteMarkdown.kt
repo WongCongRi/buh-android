@@ -19,6 +19,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import studio.ai.buh.logic.MarkdownLive
+import studio.ai.buh.logic.MarkdownTables
 import studio.ai.buh.logic.MarkdownLive.LineKind
 import studio.ai.buh.logic.MarkdownLive.Segment
 import studio.ai.buh.logic.MarkdownLive.Style
@@ -103,15 +104,38 @@ data class MarkdownLiveTransformation(
         val p = MarkdownLive.project(
             raw, selectionStart.coerceIn(0, raw.length), selectionEnd.coerceIn(0, raw.length), focused, allowBlockSyntax, glyphs = true,
         )
-        val shown = markdownAnnotated(p.lines, colors, preview = false)
-        val visLen = shown.length
+        val styled = markdownAnnotated(p.lines, colors, preview = false)
+        val visLen = styled.length
+        // Tables: cells padded to their column's width and shown in a monospace font, so the pipes line up.
+        val tables = if (allowBlockSyntax) MarkdownTables.layout(styled.text) else null
+        val shown = if (tables == null) styled else padTables(styled, tables)
+        val shownLen = shown.length
         val mapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int) = MarkdownLive.rawToVisible(p, offset).coerceIn(0, visLen)
-            override fun transformedToOriginal(offset: Int) =
-                MarkdownLive.visibleToRaw(p, offset, after = offset >= visLen).coerceIn(0, raw.length)
+            override fun originalToTransformed(offset: Int): Int {
+                val vis = MarkdownLive.rawToVisible(p, offset).coerceIn(0, visLen)
+                return (tables?.toPadded(vis) ?: vis).coerceIn(0, shownLen)
+            }
+            override fun transformedToOriginal(offset: Int): Int {
+                val vis = (tables?.fromPadded(offset) ?: offset).coerceIn(0, visLen)
+                return MarkdownLive.visibleToRaw(p, vis, after = vis >= visLen).coerceIn(0, raw.length)
+            }
         }
         return TransformedText(shown, mapping)
     }
+}
+
+/** [styled] with the table padding inserted (styles kept) and table lines set in a fixed-size monospace font. */
+private fun padTables(styled: AnnotatedString, l: MarkdownTables.Layout): AnnotatedString = buildAnnotatedString {
+    var prev = 0
+    for (ins in l.inserts) {
+        append(styled.subSequence(prev, ins.at))
+        append(ins.text)
+        prev = ins.at
+    }
+    append(styled.subSequence(prev, styled.length))
+    // Added last so it wins over inline sizes (e.g. code's 0.9em), keeping every character the same width.
+    val mono = SpanStyle(fontFamily = BuhFonts.mono, fontSize = 13.sp, letterSpacing = 0.sp)
+    for (r in l.lines) addStyle(mono, l.toPadded(r.first), l.toPadded(r.last))
 }
 
 /** MarkdownPreviewText (single line): first non-blank line, syntax hidden, bullets as "•". */
