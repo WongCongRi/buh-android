@@ -18,6 +18,8 @@ import studio.ai.buh.model.SubTask
 import studio.ai.buh.model.TaskItem
 import studio.ai.buh.model.TaskReminder
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 
 class RecurrenceTest {
     private val today = LocalDate.of(2026, 11, 30)
@@ -88,6 +90,26 @@ class RecurrenceTest {
             Recurrence.parseGoogleRRule(listOf("EXDATE:x", "RRULE:FREQ=WEEKLY;BYDAY=1MO,FR;COUNT=5")),
         )
         assertNull(Recurrence.parseGoogleRRule(listOf("RRULE:FREQ=HOURLY")))
+    }
+
+    @Test fun calendarUntilEndsTheLastLocalDay() {
+        val sg = ZoneId.of("Asia/Singapore")
+        val ny = ZoneId.of("America/New_York")
+        val rule = RecurrenceRule(Daily, 1, endDateKey = "2026-12-25")
+        assertEquals("RRULE:FREQ=DAILY;UNTIL=20261225T155959Z", Recurrence.toGoogleRRule(rule, sg))
+        assertEquals("RRULE:FREQ=DAILY;UNTIL=20261226T045959Z", Recurrence.toGoogleRRule(rule, ny))
+        assertEquals("RRULE:FREQ=DAILY;UNTIL=20261225", Recurrence.toGoogleRRule(rule, sg, allDay = true))
+
+        fun end(until: String, zone: ZoneId, start: LocalTime) =
+            Recurrence.parseGoogleRRule(listOf("RRULE:FREQ=DAILY;UNTIL=$until"), zone, start)?.endDateKey
+        assertEquals("2026-12-25", end("20261225T155959Z", sg, LocalTime.of(9, 0)))
+        assertEquals("2026-12-25", end("20261226T045959Z", ny, LocalTime.of(20, 0)))
+        assertEquals("2026-12-25", end("20261225", sg, LocalTime.MIDNIGHT))
+        // Old buh. rules (23:59:59 UTC) are 07:59 the next morning in Singapore.
+        assertEquals("2026-12-25", end("20261225T235959Z", sg, LocalTime.of(9, 0)))
+        assertEquals("2026-12-26", end("20261225T235959Z", sg, LocalTime.of(7, 0)))
+        // Google writes UNTIL as the last occurrence's start.
+        assertEquals("2026-12-25", end("20261225T013000Z", sg, LocalTime.of(9, 30)))
     }
 
     @Test fun presets() {

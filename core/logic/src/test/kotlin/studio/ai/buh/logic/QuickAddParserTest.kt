@@ -62,10 +62,56 @@ class QuickAddParserTest {
         assertEquals("No time set", p.timeLabel)
     }
 
-    @Test fun bareLowIsAPriorityWordLikeTheWeb() {
-        val p = parse("fix low battery")
-        assertEquals("fix battery", p.title)
-        assertEquals(TaskPriority.Low, p.priority)
+    @Test fun bareHighOrLowInsideATitleIsNotAPriority() {
+        parse("fix low battery").let {
+            assertEquals("fix low battery", it.title)
+            assertEquals(TaskPriority.Normal, it.priority)
+        }
+        parse("high five friday").let {
+            assertEquals("high five", it.title)
+            assertEquals(TaskPriority.Normal, it.priority)
+            assertEquals("2026-12-04", it.dateKey)
+        }
+    }
+
+    @Test fun bareHighOrLowAsLastWordOrBeforePriorityIsAPriority() {
+        parse("Fix bug high tomorrow 3pm").let {
+            assertEquals("Fix bug", it.title)
+            assertEquals(TaskPriority.High, it.priority)
+            assertEquals("2026-12-01", it.dateKey)
+        }
+        parse("high priority call bank").let {
+            assertEquals("call bank", it.title)
+            assertEquals(TaskPriority.High, it.priority)
+        }
+        parse("Water plants low prio").let {
+            assertEquals("Water plants", it.title)
+            assertEquals(TaskPriority.Low, it.priority)
+        }
+        parse("Call urgent care").let { assertEquals(TaskPriority.High, it.priority) }
+    }
+
+    @Test fun strippingRemovesTheMatchNotAnEarlierCopy() {
+        val p = parse("Room 9pm2 9pm")
+        assertEquals("Room 9pm2", p.title)
+        assertEquals("09:00 PM", p.timeLabel)
+    }
+
+    @Test fun leapDayFindsTheNextLeapYear() {
+        assertEquals("2028-02-29", parse("Party 29 feb").dateKey)
+        assertEquals("2028-02-29", parse("Party 29/2").dateKey)
+        assertEquals("2028-02-29", QuickAddParser.parseDateExpression("29 feb", now.withYear(2028).withMonth(1)))
+        assertEquals("2032-02-29", QuickAddParser.parseDateExpression("29 feb", now.withYear(2028).withMonth(3)))
+        assertEquals(null, QuickAddParser.parseDateExpression("31/4", now))
+    }
+
+    @Test fun tokenizerMarksOnlyTrailingBarePriority() {
+        val kinds = { s: String -> QuickAddParser.tokenize(s, nlpEnabled = true).map { it.text to it.kind } }
+        assertEquals(listOf("high five" to TokenKind.Text), kinds("high five"))
+        assertEquals(
+            listOf("Fix bug " to TokenKind.Text, "high" to TokenKind.Priority, " " to TokenKind.Text, "tomorrow" to TokenKind.Date),
+            kinds("Fix bug high tomorrow"),
+        )
     }
 
     @Test fun tokenizerSegments() {

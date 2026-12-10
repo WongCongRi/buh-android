@@ -1,7 +1,9 @@
 # Parity fixtures
 
-`web-src/` is an unmodified copy of the files from the buh. web app (`src/`) that
-`quickAddParser.ts` depends on. CI runs them with Bun to generate golden fixtures, and
+`web-src/` is a copy of the files from the buh. web app (`src/`) that
+`quickAddParser.ts` depends on. `quickAddParser.ts` carries the Android-only fixes, each marked
+"Android fix" (strip by match position, bare "high"/"low" only as the last word, "29 Feb" finds
+the next leap year); keep them when copying in a newer web version. CI runs them with Bun to generate golden fixtures, and
 `core/logic/src/test/.../QuickAddParityTest.kt` checks that the Kotlin port gives the same
 result for every input in `inputs.json` at every clock time in `nows` (TZ=Asia/Singapore).
 

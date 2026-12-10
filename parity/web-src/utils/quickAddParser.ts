@@ -144,7 +144,19 @@ const WEEKDAY_DATE_MATCH_REGEX = new RegExp(
 const OFFSET_ITEM_REGEX =
   /(\d+(?:\.\d+)?)\s*(weeks?|wks?|wk|w|days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m)/gi;
 
-const PRIORITY_TOKEN_REGEX = /(?:^|\s)(!high|!low)\b|\b(high|urgent|p1|low|p3)\b/gi;
+// Android fix: bare "high"/"low" only set priority as the last word or before "priority".
+const PRIORITY_TAIL_SRC = '(?:\\s+prio(?:rity)?\\b|(?=\\s*[,.!?]*$))';
+const PRIORITY_TOKEN_REGEX = /(?:^|\s)(!high|!low)\b|\b(urgent|p1|p3|(?:high|low)\s+prio(?:rity)?)\b/gi;
+const BARE_PRIORITY_REGEX = /\b(?:high|low)\b/gi;
+const ONLY_PUNCTUATION_REGEX = /^[\s,.!?]*$/;
+const HIGH_SRC = `(?:^|\\s)!high\\b|\\b(?:urgent|p1)\\b|\\bhigh${PRIORITY_TAIL_SRC}`;
+const LOW_SRC = `(?:^|\\s)!low\\b|\\bp3\\b|\\blow${PRIORITY_TAIL_SRC}`;
+
+// Android fix: strip the match at its position, not the first copy of its text.
+function cutMatch(s: string, m: RegExpMatchArray): string {
+  const idx = m.index ?? 0;
+  return (s.slice(0, idx) + ' ' + s.slice(idx + m[0].length)).trim();
+}
 const PROJ_ALIAS_TOKEN_REGEX = /(?:^|\s)(#?project)(?=\s|$|[,.!?])/gi;
 const DATE_TOKEN_REGEX = new RegExp(`(?:\\bon\\s+)?\\b(${DATE_PATTERN_SRC})\\b`, 'gi');
 const TIME_12H_TOKEN_REGEX = new RegExp(`(?:\\bat\\s+)?\\b(${TIME_12H_CORE_SRC})\\b`, 'gi');
@@ -269,14 +281,19 @@ function parseDateExpression(rawDate: string): string | null {
 
   const resolveDayMonthYear = (day: number, month: number, explicitYear?: string): string | null => {
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    let year = explicitYear ? parseInt(explicitYear, 10) : currentYear;
+    if (!explicitYear) {
+      // Android fix: the next valid date from yesterday on ("29 Feb" finds the next leap year).
+      const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      for (let y = currentYear; y <= currentYear + 8; y += 1) {
+        const d = new Date(y, month - 1, day);
+        if (d.getMonth() === month - 1 && d.getDate() === day && d >= cutoff) return formatYmd(y, month, day);
+      }
+      return null;
+    }
+    let year = parseInt(explicitYear, 10);
     if (year < 100) year += 2000;
     const check = new Date(year, month - 1, day);
     if (check.getMonth() !== month - 1 || check.getDate() !== day) return null;
-    if (!explicitYear) {
-      const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-      if (check < cutoff) year += 1;
-    }
     return formatYmd(year, month, day);
   };
 
@@ -578,6 +595,30 @@ export function tokenizeQuickTaskInput(
     }
   }
 
+  // Android fix: bare "high"/"low" is a priority only when nothing but other tokens and punctuation follow it.
+  const tails: TokenSpan[] = [];
+  BARE_PRIORITY_REGEX.lastIndex = 0;
+  for (const m of raw.matchAll(BARE_PRIORITY_REGEX)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    if (overlapsReminder(start, end) || accepted.some((s) => start < s.end && end > s.start)) continue;
+    let pos = end;
+    let ok = true;
+    for (const span of accepted) {
+      if (span.start < end) continue;
+      if (!ONLY_PUNCTUATION_REGEX.test(raw.slice(pos, span.start))) {
+        ok = false;
+        break;
+      }
+      pos = span.end;
+    }
+    if (ok && ONLY_PUNCTUATION_REGEX.test(raw.slice(pos))) tails.push({ start, end, kind: 'priority' });
+  }
+  if (tails.length > 0) {
+    accepted.push(...tails);
+    accepted.sort((a, b) => a.start - b.start);
+  }
+
   if (accepted.length === 0) {
     return [{ text: raw, kind: 'text' }];
   }
@@ -717,17 +758,8 @@ export function parseQuickTaskInput(
     const parsedRec = parseRecurrenceMatch(recMatch);
     if (parsedRec) {
       recurrence = parsedRec;
-      working = working.replace(recMatch[0], ' ').trim();
+      working = cutMatch(working, recMatch);
     }
-  }
-
-  // 1. Extract priority keywords
-  if (/(?:^|\s)!high\b|\b(high|urgent|p1)\b/i.test(working)) {
-    priority = 'High';
-    working = working.replace(/(?:^|\s)!high\b|\b(high|urgent|p1)\b/gi, ' ').trim();
-  } else if (/(?:^|\s)!low\b|\b(low|p3)\b/i.test(working)) {
-    priority = 'Low';
-    working = working.replace(/(?:^|\s)!low\b|\b(low|p3)\b/gi, ' ').trim();
   }
 
   // 2. Extract list hashtags or matching list words (longest first)
@@ -761,7 +793,7 @@ export function parseQuickTaskInput(
     if (resolved) {
       dateKey = resolved;
       explicitDateProvided = true;
-      working = working.replace(taskDateMatch[0], ' ').trim();
+      working = cutMatch(working, taskDateMatch);
     }
   } else if (/\btomorrow\b|\btmrw\b/i.test(working)) {
     dateKey = tomorrowKey;
@@ -784,7 +816,7 @@ export function parseQuickTaskInput(
     if (hasClockUnit) {
       timeLabel = format12hLabel(target.getHours(), target.getMinutes());
     }
-    working = working.replace(inOffsetMatch[0], ' ').trim();
+    working = cutMatch(working, inOffsetMatch);
   }
 
   // If a weekly recurrence with specific weekdays was parsed and no explicit date was set,
@@ -824,13 +856,22 @@ export function parseQuickTaskInput(
       const paddedHour =
         parsed12.hour12 < 10 ? `0${parsed12.hour12}` : `${parsed12.hour12}`;
       timeLabel = `${paddedHour}:${String(parsed12.mins).padStart(2, '0')} ${parsed12.meridiem}`;
-      working = working.replace(time12Match[0], ' ').trim();
+      working = cutMatch(working, time12Match);
     }
   } else if (time24Match) {
     const hour24 = parseInt(time24Match[1], 10);
     const mins = parseInt(time24Match[2], 10);
     timeLabel = format12hLabel(hour24, mins);
-    working = working.replace(time24Match[0], ' ').trim();
+    working = cutMatch(working, time24Match);
+  }
+
+  // 5. Priority (Android fix: last, so a bare "high"/"low" counts when only a list, date or time follows it)
+  if (new RegExp(HIGH_SRC, 'i').test(working)) {
+    priority = 'High';
+    working = working.replace(new RegExp(HIGH_SRC, 'gi'), ' ').trim();
+  } else if (new RegExp(LOW_SRC, 'i').test(working)) {
+    priority = 'Low';
+    working = working.replace(new RegExp(LOW_SRC, 'gi'), ' ').trim();
   }
 
   const cleanedTitle =

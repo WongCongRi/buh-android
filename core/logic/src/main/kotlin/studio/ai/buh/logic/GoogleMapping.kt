@@ -438,11 +438,13 @@ object GoogleMapping {
         var startTime = "09:00"
         var endTime = "10:00"
         var duration = 60
+        var startClock = LocalTime.MIDNIGHT
 
         if (startDateTime != null) {
             val s = parseInstant(startDateTime)?.atZone(zone) ?: return null
             dateKey = DateKeys.toKey(s.toLocalDate())
             startTime = s.format(HHMM)
+            startClock = s.toLocalTime()
             end?.str("dateTime")?.let { parseInstant(it) }?.atZone(zone)?.let { e ->
                 endTime = e.format(HHMM)
                 val endKey = DateKeys.toKey(e.toLocalDate())
@@ -471,7 +473,7 @@ object GoogleMapping {
             durationMinutes = duration,
             calendarName = "Google Calendar",
             location = item.str("location")?.trim()?.ifEmpty { null },
-            recurrence = Recurrence.parseGoogleRRule(item.strings("recurrence")),
+            recurrence = Recurrence.parseGoogleRRule(item.strings("recurrence"), zone, startClock),
             recurringEventId = item.str("recurringEventId"),
             source = ItemSource.Google,
             googleEventId = gid,
@@ -486,13 +488,14 @@ object GoogleMapping {
     fun eventBody(ev: CalendarEvent, zone: ZoneId): JsonObject {
         val startDate = runCatching { LocalDate.parse(ev.dateKey) }.getOrElse { LocalDate.now(zone) }
         val endDate = ev.endDateKey?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: startDate
-        val rrule = ev.recurrence?.let { Recurrence.toGoogleRRule(it) }
+        val st = parseHm(ev.startTime)
+        val allDay = ev.startTime == FULL_DAY || st == null
+        val rrule = ev.recurrence?.let { Recurrence.toGoogleRRule(it, zone, allDay) }
         return buildJsonObject {
             put("summary", ev.title)
             ev.location?.let { put("location", it) }
             put("description", if (ev.calendarName.isNotEmpty()) "Created from buh. (${ev.calendarName})" else "Created from buh.")
-            val st = parseHm(ev.startTime)
-            if (ev.startTime == FULL_DAY || st == null) {
+            if (allDay || st == null) {
                 put("start", buildJsonObject { put("date", DateKeys.toKey(startDate)) })
                 put("end", buildJsonObject { put("date", DateKeys.toKey(maxOf(endDate, startDate).plusDays(1))) })
             } else {

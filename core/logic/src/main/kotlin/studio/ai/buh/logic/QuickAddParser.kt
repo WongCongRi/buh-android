@@ -16,7 +16,9 @@ import java.time.ZonedDateTime
  * The regex sources are copied verbatim from the TypeScript. One deliberate difference:
  * `\b` is rewritten to an explicit ASCII word boundary, because JavaScript's `\b` (no `u`
  * flag) is ASCII-only while Java/Android (ICU) treat accented letters as word characters.
- * Behaviour is pinned by golden fixtures generated from the TypeScript (QuickAddParityTest).
+ * Behaviour is pinned by golden fixtures generated from parity/web-src (QuickAddParityTest), a
+ * copy of the TypeScript carrying the same Android fixes: stripping the matched text by position,
+ * bare "high"/"low" only as the last word, and "29 Feb" finding the next leap year.
  */
 object QuickAddParser {
     data class Parsed(
@@ -97,7 +99,12 @@ object QuickAddParser {
     private val WEEKDAY_DATE_MATCH = rx("""^(?:(next|this)\s+)?($SINGLE_WEEKDAY_TOKEN)$""")
     private val OFFSET_ITEM_RX = rx("""(\d+(?:\.\d+)?)\s*(weeks?|wks?|wk|w|days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m)""")
 
-    private val PRIORITY_TOKEN = rx("""(?:^|\s)(!high|!low)\b|\b(high|urgent|p1|low|p3)\b""")
+    // Bare "high"/"low" only set priority as the last word or before "priority", so
+    // "high five" and "fix low battery" stay titles. !high, !low, urgent, p1 and p3 work anywhere.
+    private const val PRIORITY_TAIL = """(?:\s+prio(?:rity)?\b|(?=\s*[,.!?]*$))"""
+    private val PRIORITY_TOKEN = rx("""(?:^|\s)(!high|!low)\b|\b(urgent|p1|p3|(?:high|low)\s+prio(?:rity)?)\b""")
+    private val BARE_PRIORITY = rx("""\b(?:high|low)\b""")
+    private val ONLY_PUNCTUATION = Regex("""^[\s,.!?]*$""")
     private val PROJ_ALIAS_TOKEN = rx("""(?:^|\s)(#?project)(?=\s|$|[,.!?])""")
     private val DATE_TOKEN = rx("""(?:\bon\s+)?\b($DATE_PATTERN)\b""")
     private val TIME_12H_TOKEN = rx("""(?:\bat\s+)?\b($TIME_12H_CORE)\b""")
@@ -108,8 +115,8 @@ object QuickAddParser {
         rx("""(?:\bat\s+)?\b((?:0?[1-9]|1[0-2]):[0-5]\d|(?:1[0-2]|0?[1-9])[0-5]\d|1[0-2]|0?[1-9])\s*(am|pm)\b""")
     private val TIME_24H_PARSE = rx("""(?:\bat\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b""", ignoreCase = false)
 
-    private val HIGH = rx("""(?:^|\s)!high\b|\b(high|urgent|p1)\b""")
-    private val LOW = rx("""(?:^|\s)!low\b|\b(low|p3)\b""")
+    private val HIGH = rx("""(?:^|\s)!high\b|\b(?:urgent|p1)\b|\bhigh$PRIORITY_TAIL""")
+    private val LOW = rx("""(?:^|\s)!low\b|\bp3\b|\blow$PRIORITY_TAIL""")
     private val TRAILING_CONJUNCTION = rx("""\s+(?:and|&)\s*$""")
     private val TOMORROW_WORD = rx("""\btomorrow\b|\btmrw\b""")
     private val TODAY_WORD = rx("""\btoday\b""")
@@ -211,13 +218,18 @@ object QuickAddParser {
 
         fun resolveDayMonthYear(day: Int, month: Int, explicitYear: String?): String? {
             if (month < 1 || month > 12 || day < 1 || day > 31) return null
-            var year = explicitYear?.toInt() ?: today.year
-            if (year < 100) year += 2000
-            val check = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
             if (explicitYear == null) {
+                // The next valid date from yesterday on ("29 Feb" finds the next leap year).
                 val cutoff = today.minusDays(1)
-                if (check.isBefore(cutoff)) year += 1 // not re-validated, same as the TS
+                for (year in today.year..today.year + 8) {
+                    val d = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: continue
+                    if (!d.isBefore(cutoff)) return formatYmd(year, month, day)
+                }
+                return null
             }
+            var year = explicitYear.toInt()
+            if (year < 100) year += 2000
+            runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
             return formatYmd(year, month, day)
         }
 
@@ -421,6 +433,23 @@ object QuickAddParser {
                 cursor = span.end
             }
         }
+        // Bare "high"/"low": a priority only when nothing but other tokens and punctuation follow it.
+        val tails = BARE_PRIORITY.findAll(raw).mapNotNull { m ->
+            val start = m.range.first
+            val end = m.range.last + 1
+            if (overlapsReminder(start, end) || accepted.any { start < it.end && end > it.start }) return@mapNotNull null
+            var pos = end
+            for (span in accepted) {
+                if (span.start < end) continue
+                if (!ONLY_PUNCTUATION.matches(raw.substring(pos, span.start))) return@mapNotNull null
+                pos = span.end
+            }
+            if (ONLY_PUNCTUATION.matches(raw.substring(pos))) Span(start, end, TokenKind.Priority) else null
+        }.toList()
+        if (tails.isNotEmpty()) {
+            accepted += tails
+            accepted.sortBy { it.start }
+        }
         if (accepted.isEmpty()) return listOf(Segment(raw, TokenKind.Text))
 
         val segments = mutableListOf<Segment>()
@@ -514,17 +543,8 @@ object QuickAddParser {
         RECURRENCE.find(working)?.let { m ->
             parseRecurrence(m)?.let { rule ->
                 recurrence = rule
-                working = working.replaceFirst(m.value, " ").trim()
+                working = working.replaceRange(m.range, " ").trim()
             }
-        }
-
-        // 1. Priority
-        if (HIGH.containsMatchIn(working)) {
-            priority = TaskPriority.High
-            working = HIGH.replace(working, " ").trim()
-        } else if (LOW.containsMatchIn(working)) {
-            priority = TaskPriority.Low
-            working = LOW.replace(working, " ").trim()
         }
 
         // 2. List hashtags or list words, longest first
@@ -552,7 +572,7 @@ object QuickAddParser {
             if (resolved != null) {
                 dateKey = resolved
                 explicitDate = true
-                working = working.replaceFirst(taskDate.value, " ").trim()
+                working = working.replaceRange(taskDate.range, " ").trim()
             }
         } else if (TOMORROW_WORD.containsMatchIn(working)) {
             dateKey = tomorrowKey
@@ -573,7 +593,7 @@ object QuickAddParser {
                 dateKey = formatYmd(target.year, target.monthValue, target.dayOfMonth)
                 explicitDate = true
                 if (hasClock) timeLabel = format12hLabel(target.hour, target.minute)
-                working = working.replaceFirst(m.value, " ").trim()
+                working = working.replaceRange(m.range, " ").trim()
             }
         }
 
@@ -603,11 +623,20 @@ object QuickAddParser {
         if (t12 != null) {
             parse12hClockParts(t12.groupValues[1], t12.groupValues[2])?.let { p ->
                 timeLabel = "%02d:%02d %s".format(java.util.Locale.ROOT, p.hour12, p.mins, if (p.pm) "PM" else "AM")
-                working = working.replaceFirst(t12.value, " ").trim()
+                working = working.replaceRange(t12.range, " ").trim()
             }
         } else if (t24 != null) {
             timeLabel = format12hLabel(t24.groupValues[1].toInt(), t24.groupValues[2].toInt())
-            working = working.replaceFirst(t24.value, " ").trim()
+            working = working.replaceRange(t24.range, " ").trim()
+        }
+
+        // 5. Priority, last, so a bare "high"/"low" counts when only a list, date or time follows it.
+        if (HIGH.containsMatchIn(working)) {
+            priority = TaskPriority.High
+            working = HIGH.replace(working, " ").trim()
+        } else if (LOW.containsMatchIn(working)) {
+            priority = TaskPriority.Low
+            working = LOW.replace(working, " ").trim()
         }
 
         val cleaned = TRAILING_COMMAS.replace(

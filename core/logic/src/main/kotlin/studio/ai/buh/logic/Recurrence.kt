@@ -6,6 +6,11 @@ import studio.ai.buh.model.RecurrenceRule
 import studio.ai.buh.model.ReminderMode
 import studio.ai.buh.model.TaskItem
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
  * Port of src/utils/recurrence.ts. Quirks are intentional and must be kept:
@@ -245,7 +250,14 @@ object Recurrence {
         return base
     }
 
-    fun toGoogleRRule(rawRule: RecurrenceRule): String? {
+    private val UNTIL_UTC = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+
+    /**
+     * Without [zone], UNTIL is the date marker used in Google Task notes (read back by its date).
+     * For Calendar events it ends the last day in [zone]: a plain date for all-day events, or
+     * 23:59:59 local time given in UTC for timed ones, so the last day is kept in every time zone.
+     */
+    fun toGoogleRRule(rawRule: RecurrenceRule, zone: ZoneId? = null, allDay: Boolean = false): String? {
         val rule = normalize(rawRule) ?: return null
         val freq = when (rule.frequency) {
             RecurrenceFrequency.Daily -> "DAILY"
@@ -259,14 +271,31 @@ object Recurrence {
         if (rule.frequency == RecurrenceFrequency.Weekly && !days.isNullOrEmpty()) {
             parts.add("BYDAY=" + days.joinToString(",") { RRULE_BYDAY[it] })
         }
-        rule.endDateKey?.let { parts.add("UNTIL=${it.replace("-", "")}T235959Z") }
+        rule.endDateKey?.let { end ->
+            val compact = end.replace("-", "")
+            val endDate = runCatching { LocalDate.parse(end) }.getOrNull()
+            parts.add(
+                "UNTIL=" + when {
+                    zone == null || endDate == null -> "${compact}T235959Z"
+                    allDay -> compact
+                    else -> endDate.atTime(23, 59, 59).atZone(zone).withZoneSameInstant(ZoneOffset.UTC).format(UNTIL_UTC)
+                },
+            )
+        }
         return "RRULE:" + parts.joinToString(";")
     }
 
     private val LEADING_INT = Regex("^\\s*([+-]?\\d+)")
-    private val UNTIL_DATE = Regex("^\\d{8}")
+    private val UNTIL_VALUE = Regex("^(\\d{8})(?:T(\\d{6})(Z)?)?")
+    private val UNTIL_DAY = DateTimeFormatter.ofPattern("yyyyMMdd")
+    private val UNTIL_TIME = DateTimeFormatter.ofPattern("HHmmss")
 
-    fun parseGoogleRRule(lines: List<String>?): RecurrenceRule? {
+    /**
+     * Without [zone], UNTIL is read by its date (Google Task notes). For Calendar events a UTC
+     * UNTIL is moved into [zone], and the last day is the last one whose occurrence, starting at
+     * [startTime], is not after it.
+     */
+    fun parseGoogleRRule(lines: List<String>?, zone: ZoneId? = null, startTime: LocalTime = LocalTime.MIDNIGHT): RecurrenceRule? {
         if (lines == null) return null
         val line = lines.firstOrNull { it.uppercase().startsWith("RRULE:") } ?: return null
         val map = mutableMapOf<String, String>()
@@ -294,9 +323,19 @@ object Recurrence {
             if (parsed.isNotEmpty()) daysOfWeek = parsed
         }
         var endDateKey: String? = null
-        val until = map["UNTIL"]
-        if (until != null && UNTIL_DATE.containsMatchIn(until)) {
-            endDateKey = "${until.substring(0, 4)}-${until.substring(4, 6)}-${until.substring(6, 8)}"
+        val until = map["UNTIL"]?.let { UNTIL_VALUE.find(it) }
+        if (until != null) {
+            val day = until.groupValues[1]
+            endDateKey = "${day.substring(0, 4)}-${day.substring(4, 6)}-${day.substring(6, 8)}"
+            val time = until.groups[2]?.value
+            if (zone != null && time != null) {
+                runCatching {
+                    var local = LocalDateTime.of(LocalDate.parse(day, UNTIL_DAY), LocalTime.parse(time, UNTIL_TIME))
+                    if (until.groups[3] != null) local = local.atZone(ZoneOffset.UTC).withZoneSameInstant(zone).toLocalDateTime()
+                    val last = if (startTime > local.toLocalTime()) local.toLocalDate().minusDays(1) else local.toLocalDate()
+                    endDateKey = DateKeys.toKey(last)
+                }
+            }
         }
         return normalize(RecurrenceRule(frequency, interval, daysOfWeek, endDateKey))
     }
