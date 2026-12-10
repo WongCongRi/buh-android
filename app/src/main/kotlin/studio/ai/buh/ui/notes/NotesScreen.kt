@@ -464,8 +464,10 @@ private fun PlaceholderField(
     modifier: Modifier,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
-    preview: (@Composable (startEditing: (caret: Int) -> Unit) -> Unit)? = null,
+    preview: (@Composable (startEditing: (caret: Int, windowY: Float) -> Unit) -> Unit)? = null,
 ) {
+    // Window y of the tap that switched [preview] to editing: the caret's line is scrolled to sit there.
+    val tapAnchor = remember { arrayOfNulls<Float>(1) }
     val hold = remember { HoldOnDoubleTap() }
     // Keep the caret (not the whole field) in view: after typing, moving it, and once the keyboard is up.
     val scroller = LocalCaretScroller.current
@@ -487,6 +489,8 @@ private fun PlaceholderField(
     // Keyboard opening: one scroll, started straight away and timed with the slide-in.
     LaunchedEffect(focused, imeTarget) {
         if (!focused || scroller == null || imeTarget == 0) return@LaunchedEffect
+        // Leaving a preview: wait until the effect below has laid out the text and placed the tapped line.
+        while (tapAnchor[0] != null) withFrameNanos { }
         val (c, r) = caretRect() ?: return@LaunchedEffect
         scroller.reveal(c, r, margin, imeTarget, animate = true)
     }
@@ -494,6 +498,15 @@ private fun PlaceholderField(
     LaunchedEffect(focused, value.text, value.selection) {
         if (!focused || scroller == null) return@LaunchedEffect
         withFrameNanos { }
+        val anchor = tapAnchor[0]
+        if (anchor != null) {
+            // The preview just turned into the raw text (a table grid unravels and changes height):
+            // keep the tapped line where the finger was instead of jumping.
+            withFrameNanos { }
+            tapAnchor[0] = null
+            caretRect()?.let { (c, r) -> if (c.isAttached) scroller.scroll.scrollBy(c.localToWindow(Offset(0f, r.center.y)).y - anchor) }
+            withFrameNanos { }
+        }
         val (c, r) = caretRect() ?: return@LaunchedEffect
         scroller.reveal(c, r, margin, imeTarget, animate = false)
     }
@@ -503,7 +516,8 @@ private fun PlaceholderField(
     val showPreview = preview != null && !focused
     Box(modifier) {
         if (showPreview) {
-            preview!!.invoke { pos ->
+            preview!!.invoke { pos, windowY ->
+                tapAnchor[0] = windowY
                 onValueChange(value.copy(selection = TextRange(pos.coerceIn(0, value.text.length))))
                 runCatching { fieldFocus.requestFocus() }
             }

@@ -22,8 +22,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.unit.dp
 import studio.ai.buh.logic.LookupMarkdown
 import studio.ai.buh.logic.MarkdownLive
-import studio.ai.buh.ui.components.plainClickable
+import androidx.compose.ui.text.TextLayoutResult
 import studio.ai.buh.ui.lookup.MarkdownTable
+import studio.ai.buh.ui.lookup.tapAt
 import studio.ai.buh.logic.MarkdownTables
 import studio.ai.buh.logic.MarkdownLive.LineKind
 import studio.ai.buh.logic.MarkdownLive.Segment
@@ -148,35 +149,78 @@ fun hasMarkdownTable(text: String) = '|' in text && MarkdownTables.layout(text) 
 
 /**
  * A Markdown paragraph with tables, while it isn't being edited: text as the editor styles it, and each
- * table as the same grid Lookup uses. [onTap] gets the raw offset to put the caret at (the end of the
- * tapped part) when the paragraph is tapped to edit.
+ * table as the same grid Lookup uses. [onTap] gets the raw offset of the tapped spot (the tapped
+ * character, or the end of the tapped cell's text) and the tap's window y, so editing starts with the
+ * caret there and that line kept under the finger.
  */
 @Composable
-fun MarkdownTablePreview(text: String, style: TextStyle, c: BuhColors, onTap: (Int) -> Unit) {
+fun MarkdownTablePreview(text: String, style: TextStyle, c: BuhColors, onTap: (caret: Int, windowY: Float) -> Unit) {
     val parts = remember(text) { tableParts(text) }
     androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
         for (part in parts) {
-            val tap = Modifier.plainClickable { onTap(part.end) }
-            val tables = if (part.table) LookupMarkdown.parse(part.text).filterIsInstance<LookupMarkdown.Block.Table>() else emptyList()
+            val tables = remember(part.text, part.table) {
+                if (part.table) LookupMarkdown.parse(part.text).filterIsInstance<LookupMarkdown.Block.Table>() else emptyList()
+            }
             if (tables.isNotEmpty()) {
-                androidx.compose.foundation.layout.Column(tap, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                    for (t in tables) MarkdownTable(t)
+                val lines = remember(part.text) { part.text.split("\n") }
+                androidx.compose.foundation.layout.Column(
+                    Modifier.tapAt { _, w -> onTap(part.end, w.y) },
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    var firstLine = 0
+                    for (t in tables) {
+                        val start = firstLine
+                        MarkdownTable(t) { row, col, w ->
+                            // Row 0 is the header line; data rows come after the separator line.
+                            onTap(part.start + cellEndOffset(lines, start + if (row == 0) 0 else row + 1, col), w.y)
+                        }
+                        firstLine += 2 + t.rows.size
+                    }
                 }
             } else {
-                val shown = remember(part.text, c) {
-                    markdownAnnotated(MarkdownLive.project(part.text, 0, 0, false, true, glyphs = true).lines, c, preview = false)
-                }
-                Text(shown, style = style, modifier = tap.fillMaxWidth())
+                val projection = remember(part.text) { MarkdownLive.project(part.text, 0, 0, false, true, glyphs = true) }
+                val shown = remember(projection, c) { markdownAnnotated(projection.lines, c, preview = false) }
+                val layout = remember { arrayOfNulls<TextLayoutResult>(1) }
+                Text(
+                    shown, style = style, onTextLayout = { layout[0] = it },
+                    modifier = Modifier.fillMaxWidth().tapAt { local, w ->
+                        val vis = layout[0]?.getOffsetForPosition(local) ?: shown.length
+                        val raw = MarkdownLive.visibleToRaw(projection, vis, after = vis >= shown.length).coerceIn(0, part.text.length)
+                        onTap(part.start + raw, w.y)
+                    },
+                )
             }
         }
     }
 }
 
-private data class TablePart(val text: String, val table: Boolean, val end: Int)
+/** Raw offset (within [lines] joined by "\n") of the end of cell [col]'s text on line [lineIdx]. */
+private fun cellEndOffset(lines: List<String>, lineIdx: Int, col: Int): Int {
+    val li = lineIdx.coerceIn(0, lines.lastIndex)
+    var off = 0
+    for (i in 0 until li) off += lines[i].length + 1
+    val line = lines[li]
+    val cells = ArrayList<IntRange>()
+    val lead = line.indexOfFirst { !it.isWhitespace() }
+    var cellStart = if (lead >= 0 && line[lead] == '|') lead + 1 else 0
+    for (i in cellStart until line.length) {
+        if (line[i] == '|' && (i == 0 || line[i - 1] != '\\')) {
+            cells += cellStart until i
+            cellStart = i + 1
+        }
+    }
+    if (line.substring(cellStart).isNotBlank()) cells += cellStart until line.length
+    val cell = cells.getOrNull(col) ?: return off + line.trimEnd().length
+    var end = cell.last + 1
+    while (end > cell.first && line[end - 1] == ' ') end--
+    return off + end
+}
+
+private data class TablePart(val text: String, val table: Boolean, val start: Int, val end: Int)
 
 /** Splits [text] into runs of table lines and the text between them (the joining newlines dropped). */
 private fun tableParts(text: String): List<TablePart> {
-    val lines = MarkdownTables.layout(text)?.lines ?: return listOf(TablePart(text, false, text.length))
+    val lines = MarkdownTables.layout(text)?.lines ?: return listOf(TablePart(text, false, 0, text.length))
     val groups = mutableListOf<IntRange>()
     for (r in lines) {
         val last = groups.lastOrNull()
@@ -187,12 +231,12 @@ private fun tableParts(text: String): List<TablePart> {
     for (g in groups) {
         if (g.first > cursor) {
             val before = text.substring(cursor, g.first).removeSuffix("\n")
-            if (before.isNotEmpty() || g.first - cursor > 1) out += TablePart(before, false, cursor + before.length)
+            if (before.isNotEmpty() || g.first - cursor > 1) out += TablePart(before, false, cursor, cursor + before.length)
         }
-        out += TablePart(text.substring(g.first, g.last), true, g.last)
+        out += TablePart(text.substring(g.first, g.last), true, g.first, g.last)
         cursor = g.last + 1
     }
-    if (cursor < text.length) out += TablePart(text.substring(cursor), false, text.length)
+    if (cursor < text.length) out += TablePart(text.substring(cursor), false, cursor, text.length)
     return out
 }
 

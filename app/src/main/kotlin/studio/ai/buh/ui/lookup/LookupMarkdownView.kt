@@ -20,12 +20,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -118,9 +124,23 @@ fun LookupMarkdownView(content: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** A Markdown table as a grid (also used by notes, see NoteMarkdown.kt). */
+/** A tap on this element: where it landed, in the element's own and in window coordinates. */
+internal fun Modifier.tapAt(onTap: (local: Offset, window: Offset) -> Unit): Modifier = composed {
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val latest = rememberUpdatedState(onTap)
+    onGloballyPositioned { coords[0] = it }.pointerInput(Unit) {
+        detectTapGestures { p -> latest.value(p, coords[0]?.takeIf { it.isAttached }?.localToWindow(p) ?: p) }
+    }
+}
+
+/**
+ * A Markdown table as a grid (also used by notes, see NoteMarkdown.kt). [onCellTap] gets the tapped
+ * cell (row 0 is the header) and the tap's window position.
+ */
 @Composable
-internal fun MarkdownTable(t: Block.Table) {
+internal fun MarkdownTable(t: Block.Table, onCellTap: ((row: Int, col: Int, window: Offset) -> Unit)? = null) {
+    fun cellTap(row: Int, col: Int): Modifier =
+        if (onCellTap == null) Modifier else Modifier.tapAt { _, w -> onCellTap(row, col, w) }
     val c = Buh.colors
     val shape = RoundedCornerShape(8.dp)
     fun align(a: LookupMarkdown.Align) = when (a) {
@@ -138,14 +158,14 @@ internal fun MarkdownTable(t: Block.Table) {
                 t.headers.forEachIndexed { i, h ->
                     Text(
                         inlineText(h, c), style = bodyStyle(13f, c.text900, FontWeight.SemiBold, Leading.SNUG), textAlign = align(t.alignments[i]),
-                        modifier = Modifier.background(c.subtle).padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = cellTap(0, i).background(c.subtle).padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
-                t.rows.forEach { row ->
+                t.rows.forEachIndexed { r, row ->
                     for (i in 0 until cols) {
                         Text(
                             inlineText(row.getOrElse(i) { "" }, c), style = bodyStyle(13f, c.text700, leading = Leading.SNUG), textAlign = align(t.alignments[i]),
-                            modifier = Modifier
+                            modifier = cellTap(r + 1, i)
                                 .drawBehind { drawLine(divider, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
