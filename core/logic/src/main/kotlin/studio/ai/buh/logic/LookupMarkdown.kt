@@ -40,6 +40,7 @@ object LookupMarkdown {
     private val QUOTE = Regex("^>\\s?")
     private val SEPARATOR_LINE = Regex("^\\|?[\\s:|-]+\\|?$")
     private val SEPARATOR_CELL = Regex("^:?-{2,}:?$")
+    private val CRLF = Regex("\r\n?")
 
     private fun isRule(line: String) = RULE.matches(line.trim())
 
@@ -82,7 +83,7 @@ object LookupMarkdown {
     private fun indentOf(ws: String) = minOf(2, ws.replace("\t", "  ").length / 2)
 
     fun parse(raw: String): List<Block> {
-        val cleaned = raw.replace(Regex("\r\n?"), "\n").replace(IMAGE, "").trim()
+        val cleaned = raw.replace(CRLF, "\n").replace(IMAGE, "").trim()
         if (cleaned.isEmpty()) return emptyList()
         val lines = cleaned.split("\n")
         val blocks = mutableListOf<Block>()

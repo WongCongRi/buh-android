@@ -159,12 +159,18 @@ private fun previewText(note: NoteItem): String =
     (note.blocks.firstOrNull { it.type != NoteBlockType.Heading && it.text.isNotBlank() }
         ?: note.blocks.firstOrNull { it.text.isNotBlank() })?.text ?: "Empty note"
 
+private val WHITESPACE = Regex("\\s+")
+
 @Composable
 private fun NoteList(state: UiState, folders: List<String>, actions: NoteActions) {
     val c = Buh.colors
     val shift = state.noteShiftMode
-    val byFolder: Map<String, List<NoteItem>> = folders.associateWith { f ->
-        state.notes.filter { (if (it.folder in folders) it.folder else folders.first()) == f }
+    // Notes in an unknown folder are listed under the first one.
+    val byFolder: Map<String, List<NoteItem>> = remember(state.notes, folders) {
+        if (folders.isEmpty()) return@remember emptyMap()
+        val known = folders.toHashSet()
+        val grouped = state.notes.groupBy { if (it.folder in known) it.folder else folders.first() }
+        folders.associateWith { grouped[it].orEmpty() }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -752,7 +758,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
         }
     }
 
-    val wordCount = note.blocks.sumOf { b -> b.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() } }
+    val wordCount = remember(note.blocks) { note.blocks.sumOf { b -> b.text.trim().split(WHITESPACE).count { it.isNotEmpty() } } }
     val bodyStyle15 = bodyStyle(15f, c.text700, leading = Leading.RELAXED)
 
     Column(Modifier.fillMaxSize().buhCard()) {
@@ -811,6 +817,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                 note.blocks.forEachIndexed { blockIdx, block ->
                     key(block.id) {
                         val v = valueOf(block)
+                        val isTable = remember(block.text) { hasMarkdownTable(block.text) }
                         val onChange: (TextFieldValue) -> Unit = { nv ->
                             if (wholeNote && nv.text != block.text) {
                                 replaceWholeNote(nv.text, block.id)
@@ -914,7 +921,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                     },
                                 visualTransformation = md,
                                 // Markdown tables show as a grid (like Lookup) until the paragraph is tapped.
-                                preview = if (markdownOn && !wholeNote && hasMarkdownTable(block.text)) {
+                                preview = if (markdownOn && !wholeNote && isTable) {
                                     { startEditing -> MarkdownTablePreview(block.text, bodyStyle15, c, startEditing) }
                                 } else null,
                             )

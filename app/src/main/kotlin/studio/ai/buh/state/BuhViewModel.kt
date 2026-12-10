@@ -154,6 +154,8 @@ enum class GoogleItemKind { Task, Event }
 data class PendingGoogleDelete(val kind: GoogleItemKind, val id: String, val title: String)
 
 /** NotesScreen: `notes.find(selected) || notes[0]` */
+private val BLANK_LINES = Regex("\\n{2,}")
+
 val UiState.activeNote: NoteItem?
     get() = notes.firstOrNull { it.id == selectedNoteId } ?: notes.firstOrNull()
 
@@ -928,7 +930,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s ->
             val id = s.selectedNoteId ?: return@update s
             val stamp = System.currentTimeMillis()
-            val blocks = body.split(Regex("\\n{2,}")).filter { it.isNotBlank() }.mapIndexed { i, p ->
+            val blocks = body.split(BLANK_LINES).filter { it.isNotBlank() }.mapIndexed { i, p ->
                 NoteBlock("b-$stamp-${i + 1}", NoteBlockType.Paragraph, p.trim())
             }.ifEmpty { listOf(NoteBlock("b-$stamp-1", NoteBlockType.Paragraph, "")) }
             s.copy(

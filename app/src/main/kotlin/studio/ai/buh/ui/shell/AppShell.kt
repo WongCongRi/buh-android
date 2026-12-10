@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,7 +72,10 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
     val c = Buh.colors
     val inner = LocalConfiguration.current.screenWidthDp >= INNER_BREAKPOINT_DP
     val today = remember(state.todayKey) { DateKeys.parse(state.todayKey) }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Read through derivedStateOf so the shell recomposes when the keyboard opens/closes, not every animation frame.
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val imeVisible by remember(density, ime) { derivedStateOf { ime.getBottom(density) > 0 } }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
 
     BackHandler {

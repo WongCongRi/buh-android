@@ -579,7 +579,8 @@ class CloudSync(
             deleteTaskDoc(uid, deletedId)
         }
 
-        // 2. Push changed or journaled tasks.
+        // 2. Push changed or journaled tasks (the journal is written once for the batch).
+        var journalChanged = false
         for (task in local) {
             currentIds += task.id
             val fp = CloudModel.fingerprintTask(task)
@@ -591,7 +592,7 @@ class CloudSync(
             } else {
                 existing.copy(task = task)
             }
-            saveJournal()
+            journalChanged = true
             taskFp[task.id] = fp
 
             pendingTask.remove(task.id)?.cancel()
@@ -603,6 +604,7 @@ class CloudSync(
                 writeTask(uid, task, fp, version)
             }
         }
+        if (journalChanged) saveJournal()
 
         // 3. Delete tasks that were synced before and are gone locally.
         for (prevId in taskFp.keys.toList()) {

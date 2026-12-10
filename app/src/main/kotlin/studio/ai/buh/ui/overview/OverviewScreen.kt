@@ -115,12 +115,16 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
 
     val dayTasks = state.visibleTasks.filter { !it.isInbox && it.dateKey == selectedKey }
     val inboxTasks = state.visibleTasks.filter { it.isInbox }
-    val dayEvents = state.events
-        .filter { Recurrence.eventOccursOnDate(it, selectedKey, today) }
-        .map { Recurrence.materializeEventForDate(it, selectedKey, today) }
-        .sortedWith(TaskSort.eventsAscending)
+    val dayEvents = remember(state.events, selectedKey, today) {
+        state.events
+            .filter { Recurrence.eventOccursOnDate(it, selectedKey, today) }
+            .map { Recurrence.materializeEventForDate(it, selectedKey, today) }
+            .sortedWith(TaskSort.eventsAscending)
+    }
 
-    val projected: List<TaskItem> = if (inboxHome) emptyList() else {
+    // Repeating tasks shown on later days (remembered: the recurrence maths runs per task).
+    val projected: List<TaskItem> = remember(state.tasks, state.settings, selectedKey, today, inboxHome) {
+        if (inboxHome) return@remember emptyList()
         val concreteIds = dayTasks.map { it.id }.toSet()
         val concreteSeries = dayTasks.filter { it.recurrenceSeriesId != null || it.recurrence != null }
             .map { it.recurrenceSeriesId ?: it.id }.toSet()
@@ -381,7 +385,7 @@ private fun CalendarSection(state: UiState, today: LocalDate, actions: OverviewA
                 label = "week",
             ) { mondayKey ->
                 val week = DateLabels.weekDaysFor(mondayKey, today)
-                val indicators = indicatorsFor(week.map { it.dateKey }, state, today)
+                val indicators = remember(mondayKey, state.tasks, state.events, state.settings, today) { indicatorsFor(week.map { it.dateKey }, state, today) }
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 2.dp, end = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (day in week) {
                         val active = day.dateKey == selectedKey
@@ -534,7 +538,7 @@ private fun MonthView(
                 label = "month-page",
             ) { monthIndex ->
                 val cells = DateLabels.monthGrid(monthIndex / 12, monthIndex % 12 + 1, today)
-                val indicators = indicatorsFor(cells.mapNotNull { it?.dateKey }, state, today)
+                val indicators = remember(monthIndex, state.tasks, state.events, state.settings, today) { indicatorsFor(cells.mapNotNull { it?.dateKey }, state, today) }
                 Column(Modifier.fillMaxWidth().padding(2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (week in cells.chunked(7)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

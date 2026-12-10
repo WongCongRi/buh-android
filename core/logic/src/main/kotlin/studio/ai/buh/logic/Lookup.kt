@@ -48,7 +48,8 @@ object Lookup {
     private val FOLD8 = Regex("fold\\s*8", RegexOption.IGNORE_CASE)
 
     private fun Regex.hit(s: String) = containsMatchIn(s)
-    private fun re(p: String) = Regex(p, RegexOption.IGNORE_CASE)
+    private val reCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+    private fun re(p: String) = reCache.getOrPut(p) { Regex(p, RegexOption.IGNORE_CASE) }
 
     fun suggestionFromTask(task: TaskItem): String {
         val combined = "${task.title} ${task.notes} ${task.subtasks.joinToString(" ") { it.title }}"
@@ -84,6 +85,7 @@ object Lookup {
     }
 
     private val NON_WORD = Regex("[^a-z0-9]+")
+    private val WHITESPACE = Regex("\\s+")
     private fun keywords(text: String) = text.lowercase().split(NON_WORD).filter { it.length >= 4 }
 
     fun suggestions(
@@ -185,7 +187,7 @@ object Lookup {
 
     /** runOfflineWorkspaceLookup: search saved tasks, schedule and notes. Returns the answer markdown. */
     fun offlineAnswer(query: String, tasks: List<TaskItem>, events: List<CalendarEvent>, notes: List<NoteItem>): String {
-        val terms = query.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+        val terms = query.lowercase().split(WHITESPACE).filter { it.length >= 2 }
         fun matches(text: String): Boolean {
             val lower = text.lowercase()
             return if (terms.isEmpty()) lower.contains(query.lowercase()) else terms.any { lower.contains(it) }

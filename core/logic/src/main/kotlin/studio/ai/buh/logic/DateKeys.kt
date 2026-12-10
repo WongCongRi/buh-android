@@ -32,7 +32,8 @@ object DateKeys {
     fun tomorrowKey(today: LocalDate = today()): String = toKey(today.plusDays(1))
 
     fun toKey(date: LocalDate): String =
-        "%04d-%02d-%02d".format(java.util.Locale.ROOT, date.year, date.monthValue, date.dayOfMonth)
+        if (date.year in 0..9999) date.toString() // ISO yyyy-MM-dd, without String.format's cost
+        else "%04d-%02d-%02d".format(java.util.Locale.ROOT, date.year, date.monthValue, date.dayOfMonth)
 
     /**
      * Mirrors JS `new Date(y, m - 1, d)` built from the key parts, including the
