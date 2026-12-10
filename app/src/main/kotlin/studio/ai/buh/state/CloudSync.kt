@@ -188,6 +188,15 @@ class CloudSync(
         activeUid = null
     }
 
+    /** Live updates for this user only; errors go to the status line. */
+    private fun DocumentReference.listen(uid: String, handle: (DocumentSnapshot?) -> Unit) {
+        listeners += addSnapshotListener { snap, err ->
+            if (activeUid != uid) return@addSnapshotListener
+            if (err != null) return@addSnapshotListener onError(err)
+            handle(snap)
+        }
+    }
+
     // ---- sign-in -------------------------------------------------------------------------------
 
     /**
@@ -252,35 +261,17 @@ class CloudSync(
             }
             if (activeUid != uid) return@launch
 
-            listeners += userDoc(uid).collection("preferences").document("notes").addSnapshotListener { snap, err ->
-                if (activeUid != uid) return@addSnapshotListener
-                if (err != null) return@addSnapshotListener onError(err)
-                onNotePrefs(uid, snap)
-            }
-            listeners += userDoc(uid).collection("preferences").document("workspace").addSnapshotListener { snap, err ->
-                if (activeUid != uid) return@addSnapshotListener
-                if (err != null) return@addSnapshotListener onError(err)
-                onWorkspacePrefs(uid, snap)
-            }
-            listeners += userDoc(uid).collection("notes").whereEqualTo("ownerId", uid).addSnapshotListener { snap, err ->
-                if (activeUid != uid) return@addSnapshotListener
-                if (err != null) return@addSnapshotListener onError(err)
-                if (snap != null) onNotes(uid, snap)
-            }
-            listeners += userDoc(uid).collection("tasks").whereEqualTo("ownerId", uid).addSnapshotListener { snap, err ->
-                if (activeUid != uid) return@addSnapshotListener
-                if (err != null) return@addSnapshotListener onError(err)
-                if (snap != null) onTasks(uid, snap)
-            }
-            listeners += userDoc(uid).collection("events").whereEqualTo("ownerId", uid).addSnapshotListener { snap, err ->
-                if (activeUid != uid) return@addSnapshotListener
-                if (err != null) return@addSnapshotListener onError(err)
-                if (snap != null) onEvents(uid, snap)
-            }
-            listeners += userDoc(uid).collection("lookupEntries").whereEqualTo("ownerId", uid).addSnapshotListener { snap, err ->
-                if (activeUid != uid) return@addSnapshotListener
-                if (err != null) return@addSnapshotListener onError(err)
-                if (snap != null) onLookup(uid, snap)
+            userDoc(uid).collection("preferences").document("notes").listen(uid) { onNotePrefs(uid, it) }
+            userDoc(uid).collection("preferences").document("workspace").listen(uid) { onWorkspacePrefs(uid, it) }
+            for ((name, handle) in listOf<Pair<String, (QuerySnapshot) -> Unit>>(
+                "notes" to { onNotes(uid, it) }, "tasks" to { onTasks(uid, it) },
+                "events" to { onEvents(uid, it) }, "lookupEntries" to { onLookup(uid, it) },
+            )) {
+                listeners += userDoc(uid).collection(name).whereEqualTo("ownerId", uid).addSnapshotListener { snap, err ->
+                    if (activeUid != uid) return@addSnapshotListener
+                    if (err != null) return@addSnapshotListener onError(err)
+                    if (snap != null) handle(snap)
+                }
             }
         }
     }
@@ -969,6 +960,6 @@ class CloudSync(
             .getOrNull() ?: TaskMerge.Journal()
 
     private fun saveJournal() {
-        runCatching { journalFile.writeText(json.encodeToString(TaskMerge.Journal.serializer(), journal)) }
+        runCatching { journalFile.writeAtomic(json.encodeToString(TaskMerge.Journal.serializer(), journal)) }
     }
 }

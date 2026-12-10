@@ -28,6 +28,7 @@ import studio.ai.buh.model.ItemSource
 import studio.ai.buh.model.NoteItem
 import studio.ai.buh.model.TaskItem
 import studio.ai.buh.model.TimeFormat
+import studio.ai.buh.state.writeAtomic
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
@@ -167,12 +168,7 @@ object GoogleSync {
     }
 
     private fun saveMeta() {
-        runCatching {
-            val f = File(appContext.filesDir, META_FILE)
-            val tmp = File(appContext.filesDir, "$META_FILE.tmp")
-            tmp.writeText(json.encodeToString(GoogleSyncMeta.serializer(), meta))
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-        }
+        runCatching { File(appContext.filesDir, META_FILE).writeAtomic(json.encodeToString(GoogleSyncMeta.serializer(), meta)) }
     }
 
     private fun publish(transform: (GoogleStatus) -> GoogleStatus = { it }) = _status.update {

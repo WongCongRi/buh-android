@@ -223,7 +223,9 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         if (GoogleSync.isConnected) disconnectGoogle()
     }
 
-    fun setCloudSyncEnabled(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(buhCloudSync = on)) }
+    private fun updateSettings(change: (AppSettings) -> AppSettings) = _state.update { it.copy(settings = change(it.settings)) }
+
+    fun setCloudSyncEnabled(on: Boolean) = updateSettings { it.copy(buhCloudSync = on) }
 
     // ---- Google Calendar & Tasks ----------------------------------------------------------------
 
@@ -381,18 +383,15 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGoogleAutoPush(on: Boolean) { viewModelScope.launch { GoogleSync.setAutoPush(on) } }
 
-    /** Turning a service off removes its mirrored items from this device only. */
-    fun setGoogleTasksSync(on: Boolean) {
-        _state.update { it.copy(settings = it.settings.copy(googleTasksSync = on)) }
-        viewModelScope.launch {
-            if (on) googleSyncNow() else GoogleSync.forget(googleHost, tasks = true, events = false, disconnect = false)
-        }
-    }
+    fun setGoogleTasksSync(on: Boolean) = setGoogleService(tasks = true, on) { it.copy(googleTasksSync = on) }
 
-    fun setGoogleCalendarSync(on: Boolean) {
-        _state.update { it.copy(settings = it.settings.copy(googleCalendarSync = on)) }
+    fun setGoogleCalendarSync(on: Boolean) = setGoogleService(tasks = false, on) { it.copy(googleCalendarSync = on) }
+
+    /** Turning a service off removes its mirrored items from this device only. */
+    private fun setGoogleService(tasks: Boolean, on: Boolean, change: (AppSettings) -> AppSettings) {
+        updateSettings(change)
         viewModelScope.launch {
-            if (on) googleSyncNow() else GoogleSync.forget(googleHost, tasks = false, events = true, disconnect = false)
+            if (on) googleSyncNow() else GoogleSync.forget(googleHost, tasks = tasks, events = !tasks, disconnect = false)
         }
     }
 
@@ -607,9 +606,9 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sendTestNotification() = Notifications.postTest(getApplication(), silent = !_state.value.settings.reminderSound)
 
-    fun setTaskRemindersEnabled(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(taskRemindersEnabled = on)) }
+    fun setTaskRemindersEnabled(on: Boolean) = updateSettings { it.copy(taskRemindersEnabled = on) }
 
-    fun setReminderSound(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(reminderSound = on)) }
+    fun setReminderSound(on: Boolean) = updateSettings { it.copy(reminderSound = on) }
 
     fun refreshToday() {
         val key = DateKeys.todayKey()
@@ -675,11 +674,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     fun onUnhandledBack(now: Long = System.currentTimeMillis()): Boolean {
         if (now < exitArmedUntil) return true
         exitArmedUntil = now + 2200
-        showToast("Press back again to exit")
-        viewModelScope.launch {
-            delay(2200)
-            _state.update { if (it.toast == "Press back again to exit") it.copy(toast = null) else it }
-        }
+        flashToast("Press back again to exit", 2200)
         return false
     }
 
@@ -814,18 +809,14 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         )
         val saved = if (sendsTasksToGoogle(s)) GoogleSync.asGoogleTask(task) else task
         _state.update { it.copy(tasks = it.tasks + saved) }
-        showToast("Added as task")
-        viewModelScope.launch {
-            delay(2600)
-            _state.update { if (it.toast == "Added as task") it.copy(toast = null) else it }
-        }
+        flashToast("Added as task")
     }
 
     // ---- Appearance (synced prefs in milestone 2) ---------------------------------------
 
     fun setDark(dark: Boolean) = _state.update { it.copy(isDark = dark) }
 
-    fun setTimeFormat(format: TimeFormat) = _state.update { it.copy(settings = it.settings.copy(timeFormat = format)) }
+    fun setTimeFormat(format: TimeFormat) = updateSettings { it.copy(timeFormat = format) }
 
     fun setAccent(hex: String) = _state.update {
         val color = AccentColors.normalizeHex(hex)
@@ -835,13 +826,13 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun setHingeAwareSplit(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(hingeAwareSplit = on)) }
+    fun setHingeAwareSplit(on: Boolean) = updateSettings { it.copy(hingeAwareSplit = on) }
 
-    fun setNlpQuickParse(on: Boolean) = _state.update { it.copy(settings = it.settings.copy(nlpQuickParse = on)) }
+    fun setNlpQuickParse(on: Boolean) = updateSettings { it.copy(nlpQuickParse = on) }
 
     /** Settings → Completed tasks history (0 years + 0 months = show all). */
-    fun setCompletedHistory(years: Int, months: Int) = _state.update {
-        it.copy(settings = it.settings.copy(completedTaskHistoryYears = years.coerceIn(0, 10), completedTaskHistoryMonths = months.coerceIn(0, 11)))
+    fun setCompletedHistory(years: Int, months: Int) = updateSettings {
+        it.copy(completedTaskHistoryYears = years.coerceIn(0, 10), completedTaskHistoryMonths = months.coerceIn(0, 11))
     }
 
     // ---- Launcher shortcuts (?shortcut=new-task|new-note|new-event) ----------------------

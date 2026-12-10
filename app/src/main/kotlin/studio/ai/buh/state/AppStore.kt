@@ -101,17 +101,19 @@ class AppStore(private val file: File) {
         if (!file.exists()) null else json.decodeFromString(PersistedState.serializer(), file.readText())
     }.getOrNull()
 
-    /** Write to a temp file, then rename over the snapshot, so a crash never leaves half a file. */
     @Synchronized
     fun save(state: PersistedState) {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(json.encodeToString(PersistedState.serializer(), state))
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
-            }
-        }
+        runCatching { file.writeAtomic(json.encodeToString(PersistedState.serializer(), state)) }
+    }
+}
+
+/** Write to a temp file, then rename over this one, so a crash never leaves half a file. */
+fun File.writeAtomic(text: String) {
+    parentFile?.mkdirs()
+    val tmp = File(parentFile, "$name.tmp")
+    tmp.writeText(text)
+    if (!tmp.renameTo(this)) {
+        delete()
+        tmp.renameTo(this)
     }
 }

@@ -13,6 +13,9 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import studio.ai.buh.logic.DriveNotes
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import studio.ai.buh.logic.GoogleMapping
 import java.io.IOException
@@ -173,40 +176,32 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
 
     // ---- Tasks -------------------------------------------------------------------------------
 
-    suspend fun taskLists(): List<GoogleMapping.TaskList> {
-        val out = mutableListOf<GoogleMapping.TaskList>()
+    /** GETs up to [maxPages] pages of [url] (each with the previous page's token), collecting [items]. */
+    private suspend fun <T> paged(url: String, maxPages: Int, items: (JsonObject?) -> List<T>): List<T> {
+        val out = mutableListOf<T>()
         var pageToken: String? = null
-        repeat(5) {
-            val url = "$TASKS/users/@me/lists?maxResults=100" + (pageToken?.let { "&pageToken=${enc(it)}" } ?: "")
-            val page = call("GET", url)
-            out += GoogleMapping.taskLists(page)
+        repeat(maxPages) {
+            val page = call("GET", url + (pageToken?.let { "&pageToken=${enc(it)}" } ?: ""))
+            out += items(page)
             pageToken = GoogleMapping.nextPageToken(page) ?: return out
         }
         return out
     }
 
+    suspend fun taskLists(): List<GoogleMapping.TaskList> = paged("$TASKS/users/@me/lists?maxResults=100", 5, GoogleMapping::taskLists)
+
     suspend fun createTaskList(title: String): GoogleMapping.TaskList {
-        val created = call("POST", "$TASKS/users/@me/lists", JsonObject(mapOf("title" to kotlinx.serialization.json.JsonPrimitive(title))))
-        return GoogleMapping.taskLists(JsonObject(mapOf("items" to kotlinx.serialization.json.JsonArray(listOfNotNull(created))))).firstOrNull()
+        val created = call("POST", "$TASKS/users/@me/lists", JsonObject(mapOf("title" to JsonPrimitive(title))))
+        return GoogleMapping.taskLists(JsonObject(mapOf("items" to JsonArray(listOfNotNull(created))))).firstOrNull()
             ?: throw GoogleApiException(500, "Google Tasks returned an invalid list")
     }
 
     /** Rename a Google Task list in place. Null when the list no longer exists. */
     suspend fun renameTaskList(listId: String, title: String): JsonObject? =
-        call("PATCH", "$TASKS/users/@me/lists/${enc(listId)}", JsonObject(mapOf("title" to kotlinx.serialization.json.JsonPrimitive(title))), okMissing = true)
+        call("PATCH", "$TASKS/users/@me/lists/${enc(listId)}", JsonObject(mapOf("title" to JsonPrimitive(title))), okMissing = true)
 
-    suspend fun tasks(listId: String): List<JsonObject> {
-        val out = mutableListOf<JsonObject>()
-        var pageToken: String? = null
-        repeat(20) {
-            val url = "$TASKS/lists/${enc(listId)}/tasks?showCompleted=true&showHidden=true&maxResults=100" +
-                (pageToken?.let { "&pageToken=${enc(it)}" } ?: "")
-            val page = call("GET", url)
-            out += GoogleMapping.items(page)
-            pageToken = GoogleMapping.nextPageToken(page) ?: return out
-        }
-        return out
-    }
+    suspend fun tasks(listId: String): List<JsonObject> =
+        paged("$TASKS/lists/${enc(listId)}/tasks?showCompleted=true&showHidden=true&maxResults=100", 20, GoogleMapping::items)
 
     suspend fun insertTask(listId: String, body: JsonObject): JsonObject =
         call("POST", "$TASKS/lists/${enc(listId)}/tasks", body) ?: throw GoogleApiException(500, "Empty Google Tasks response")
@@ -221,19 +216,11 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
 
     // ---- Calendar ----------------------------------------------------------------------------
 
-    suspend fun events(timeMin: Instant, timeMax: Instant): List<JsonObject> {
-        val out = mutableListOf<JsonObject>()
-        var pageToken: String? = null
-        repeat(4) {
-            val url = "$CALENDAR/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=250" +
-                "&timeMin=${enc(timeMin.toString())}&timeMax=${enc(timeMax.toString())}" +
-                (pageToken?.let { "&pageToken=${enc(it)}" } ?: "")
-            val page = call("GET", url)
-            out += GoogleMapping.items(page)
-            pageToken = GoogleMapping.nextPageToken(page) ?: return out
-        }
-        return out
-    }
+    suspend fun events(timeMin: Instant, timeMax: Instant): List<JsonObject> = paged(
+        "$CALENDAR/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=250" +
+            "&timeMin=${enc(timeMin.toString())}&timeMax=${enc(timeMax.toString())}",
+        4, GoogleMapping::items,
+    )
 
     suspend fun insertEvent(body: JsonObject): JsonObject =
         call("POST", "$CALENDAR/calendars/primary/events", body) ?: throw GoogleApiException(500, "Empty Google Calendar response")
@@ -248,29 +235,20 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
     // ---- Drive (notes as Google Docs; drive.file scope = only files buh. created) ---------------
 
     /** Every folder and Doc buh. created (drive.file can't see anything else in the user's Drive). */
-    suspend fun driveFiles(mimeType: String): List<JsonObject> {
-        val out = mutableListOf<JsonObject>()
-        var pageToken: String? = null
-        val q = enc("mimeType='$mimeType' and trashed=false")
-        repeat(20) {
-            val url = "$DRIVE/files?q=$q&spaces=drive&pageSize=200" +
-                "&fields=${enc("nextPageToken,files(id,name,modifiedTime,parents,appProperties)")}" +
-                (pageToken?.let { "&pageToken=${enc(it)}" } ?: "")
-            val page = call("GET", url)
-            out += (page?.get("files") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-            pageToken = GoogleMapping.nextPageToken(page) ?: return out
-        }
-        return out
-    }
+    suspend fun driveFiles(mimeType: String): List<JsonObject> = paged(
+        "$DRIVE/files?q=${enc("mimeType='$mimeType' and trashed=false")}&spaces=drive&pageSize=200" +
+            "&fields=${enc("nextPageToken,files(id,name,modifiedTime,parents,appProperties)")}",
+        20,
+    ) { page -> (page?.get("files") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty() }
 
     suspend fun createFolder(name: String, parentId: String?, appProperties: Map<String, String>): JsonObject {
-        val meta = buildMeta(name, studio.ai.buh.logic.DriveNotes.FOLDER_MIME, parentId?.let { listOf(it) }, appProperties)
+        val meta = buildMeta(name, DriveNotes.FOLDER_MIME, parentId?.let { listOf(it) }, appProperties)
         return call("POST", "$DRIVE/files?fields=${enc(FILE_FIELDS)}", meta) ?: throw GoogleApiException(500, "Empty Drive response")
     }
 
     /** Upload plain text converted to a Google Doc. */
     suspend fun createDoc(name: String, parentId: String, appProperties: Map<String, String>, text: String): JsonObject {
-        val meta = buildMeta(name, studio.ai.buh.logic.DriveNotes.DOC_MIME, listOf(parentId), appProperties)
+        val meta = buildMeta(name, DriveNotes.DOC_MIME, listOf(parentId), appProperties)
         val (bytes, type) = multipart(meta, text)
         val raw = callRaw("POST", "$UPLOAD/files?uploadType=multipart&fields=${enc(FILE_FIELDS)}", bytes, type)
         return raw?.let { json.parseToJsonElement(it).jsonObject } ?: throw GoogleApiException(500, "Empty Drive response")
@@ -287,11 +265,11 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
 
     /** Rename a Drive file or folder in place. Null when it no longer exists. */
     suspend fun renameFile(fileId: String, name: String): JsonObject? =
-        call("PATCH", "$DRIVE/files/${enc(fileId)}", JsonObject(mapOf("name" to kotlinx.serialization.json.JsonPrimitive(name))), okMissing = true)
+        call("PATCH", "$DRIVE/files/${enc(fileId)}", JsonObject(mapOf("name" to JsonPrimitive(name))), okMissing = true)
 
     /** Move to Drive's trash (recoverable for 30 days), never a permanent delete. */
     suspend fun trashFile(fileId: String) {
-        call("PATCH", "$DRIVE/files/${enc(fileId)}", JsonObject(mapOf("trashed" to kotlinx.serialization.json.JsonPrimitive(true))), okMissing = true)
+        call("PATCH", "$DRIVE/files/${enc(fileId)}", JsonObject(mapOf("trashed" to JsonPrimitive(true))), okMissing = true)
     }
 
     /** A Doc's text; null when the file is gone. */
@@ -300,11 +278,11 @@ class GoogleApi(private val token: suspend (forceRefresh: Boolean) -> String) {
 
     private fun buildMeta(name: String, mimeType: String?, parents: List<String>?, appProperties: Map<String, String>?) = JsonObject(
         buildMap {
-            put("name", kotlinx.serialization.json.JsonPrimitive(name))
-            if (mimeType != null) put("mimeType", kotlinx.serialization.json.JsonPrimitive(mimeType))
-            if (parents != null) put("parents", kotlinx.serialization.json.JsonArray(parents.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            put("name", JsonPrimitive(name))
+            if (mimeType != null) put("mimeType", JsonPrimitive(mimeType))
+            if (parents != null) put("parents", JsonArray(parents.map { JsonPrimitive(it) }))
             if (appProperties != null) {
-                put("appProperties", JsonObject(appProperties.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }))
+                put("appProperties", JsonObject(appProperties.mapValues { JsonPrimitive(it.value) }))
             }
         },
     )
