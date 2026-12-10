@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -521,7 +520,7 @@ private fun PlaceholderField(
                     .focusRequester(fieldFocus)
                     .onGloballyPositioned { coords[0] = it }
                     .onFocusChanged { focused = it.isFocused }
-                    .doubleTapHolds(value, onValueChange, hold),
+                    .doubleTapHolds(value, hold),
             )
         }
     }

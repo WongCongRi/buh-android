@@ -11,10 +11,12 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import studio.ai.buh.logic.rebase
 import studio.ai.buh.notify.ReminderScheduler
+import studio.ai.buh.notify.snapshotFile
 import studio.ai.buh.state.AppStore
 import studio.ai.buh.state.PersistedState
-import java.io.File
+import studio.ai.buh.state.Snapshot
 import java.util.concurrent.TimeUnit
 
 /**
@@ -64,34 +66,44 @@ class GoogleSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
     }
 }
 
-/** Sync against the saved snapshot when the app isn't running; saves it and re-arms reminder alarms. */
+/**
+ * Sync against the saved snapshot when the app isn't running. Only this run's own changes are
+ * written back (onto the latest file, or into the app if it opened meanwhile), so a notification
+ * action or the app's own state isn't overwritten by the copy this run started from.
+ */
 private class SnapshotHost(
     private val context: Context,
     private val store: AppStore,
     private var state: PersistedState,
 ) : GoogleHost {
-    private var changed = false
+    private var base = state
 
     override fun read() = GoogleSnapshot(state.tasks, state.events, state.settings, state.notes, state.noteFolders, editingNoteId = null)
 
     override fun write(transform: (GoogleSnapshot) -> GoogleSnapshot) {
         val next = transform(read())
-        if (next.tasks != state.tasks || next.events != state.events || next.notes != state.notes || next.noteFolders != state.noteFolders) {
-            state = state.copy(tasks = next.tasks, events = next.events, notes = next.notes, noteFolders = next.noteFolders)
-            changed = true
-        }
+        state = state.copy(tasks = next.tasks, events = next.events, notes = next.notes, noteFolders = next.noteFolders)
     }
 
     override fun commit() {
-        if (!changed) return
-        changed = false
-        store.save(state)
-        ReminderScheduler.reschedule(context, state.tasks, state.settings)
+        val from = base
+        val to = state
+        if (from.tasks == to.tasks && from.events == to.events && from.notes == to.notes && from.noteFolders == to.noteFolders) return
+        base = to
+        val saved = Snapshot.update(store) { cur ->
+            cur.copy(
+                tasks = cur.tasks.rebase(from.tasks, to.tasks) { it.id },
+                events = cur.events.rebase(from.events, to.events) { it.id },
+                notes = cur.notes.rebase(from.notes, to.notes) { it.id },
+                noteFolders = if (from.noteFolders == to.noteFolders) cur.noteFolders else to.noteFolders,
+            )
+        } ?: return
+        ReminderScheduler.reschedule(context, saved.tasks, saved.settings)
     }
 
     companion object {
         fun load(context: Context): SnapshotHost? {
-            val store = AppStore(File(context.filesDir, "buh_state_v2.json"))
+            val store = AppStore(snapshotFile(context))
             // No readable snapshot → do nothing (never treat a missing file as "everything deleted").
             val saved = store.load() ?: return null
             return SnapshotHost(context.applicationContext, store, saved)

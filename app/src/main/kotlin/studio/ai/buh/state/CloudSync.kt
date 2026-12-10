@@ -2,9 +2,6 @@ package studio.ai.buh.state
 
 import android.app.Application
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -22,6 +19,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.QuerySnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -36,6 +34,7 @@ import studio.ai.buh.logic.Lookup
 import studio.ai.buh.model.LookupEntry
 import studio.ai.buh.logic.TaskMerge
 import studio.ai.buh.logic.TimeFormats
+import studio.ai.buh.notify.Push
 import studio.ai.buh.model.CalendarEvent
 import studio.ai.buh.model.ItemSource
 import studio.ai.buh.model.NoteItem
@@ -83,7 +82,8 @@ class CloudSync(
 
     private var user: FirebaseUser? = null
     private var activeUid: String? = null
-    private var online = true
+    private val online get() = state.value.online
+    private val authListener = FirebaseAuth.AuthStateListener { fa -> onAuthChanged(fa.currentUser) }
     private val listeners = mutableListOf<ListenerRegistration>()
 
     private var hydratedTasks = false
@@ -118,14 +118,21 @@ class CloudSync(
     private val pendingLookup = HashMap<String, Job>()
     private val pendingLookupSnap = HashMap<String, LookupEntry>()
     private val uploadingLookup = HashSet<String>()
+    private val deletingTasks = HashSet<String>()
 
     // ---- lifecycle -----------------------------------------------------------------------------
 
     fun start() {
         status { it.copy(configured = configured) }
         if (!configured) return
-        auth.addAuthStateListener { fa -> onAuthChanged(fa.currentUser) }
-        watchNetwork()
+        auth.addAuthStateListener(authListener)
+    }
+
+    /** The app is going away: stop listening (pending writes were flushed when it went to the background). */
+    fun close() {
+        if (!configured) return
+        auth.removeAuthStateListener(authListener)
+        teardown()
     }
 
     /** Called on every state change (debounced by the caller): turns listeners on/off and pushes local edits. */
@@ -152,7 +159,7 @@ class CloudSync(
             }
         }
         // Reminders scheduled on other devices reach this phone through the buh. server (native FCM).
-        if (u != null && u.isEmailVerified) studio.ai.buh.notify.Push.registerSoon(app)
+        if (u != null && u.isEmailVerified) Push.registerSoon(app)
         evaluateSubscription()
     }
 
@@ -183,8 +190,10 @@ class CloudSync(
 
     // ---- sign-in -------------------------------------------------------------------------------
 
-    /** Google sign-in via Credential Manager → Firebase Auth (same Google provider as the web app). */
-    /** Returns the signed-in Google account's email, or null if sign-in didn't complete. */
+    /**
+     * Google sign-in via Credential Manager → Firebase Auth (same Google provider as the web app).
+     * Returns the signed-in Google account's email, or null if sign-in didn't complete.
+     */
     suspend fun signIn(activity: Context): String? {
         if (!configured) return null
         status { it.copy(signingIn = true, error = null) }
@@ -201,6 +210,8 @@ class CloudSync(
             }
         } catch (e: GetCredentialCancellationException) {
             // User closed the account picker: no message.
+        } catch (e: CancellationException) {
+            throw e // the screen went away mid sign-in
         } catch (e: Exception) {
             status { it.copy(error = "Couldn't sign in with Google. Check your connection and try again.") }
         } finally {
@@ -212,7 +223,8 @@ class CloudSync(
     fun signOut() {
         if (!configured) return
         teardown()
-        studio.ai.buh.notify.Push.unregister(app)
+        user = null // so nothing re-subscribes before Firebase reports the sign-out
+        Push.unregister(app)
         auth.signOut()
         scope.launch { runCatching { CredentialManager.create(app).clearCredentialState(ClearCredentialStateRequest()) } }
     }
@@ -430,14 +442,7 @@ class CloudSync(
                 cloudTaskBase.remove(deletedId)
                 journalMutated = true
             } else if (online) {
-                scope.launch {
-                    runCatching { deleteDoc(userDoc(uid).collection("tasks").document(CloudModel.sanitizeCloudId(deletedId, "t"))) }
-                        .onSuccess {
-                            if (journal.deletes.remove(deletedId) != null) saveJournal()
-                            cloudTaskBase.remove(deletedId)
-                            taskFp.remove(deletedId)
-                        }
-                }
+                deleteTaskDoc(uid, deletedId)
             }
         }
 
@@ -450,19 +455,6 @@ class CloudSync(
                 if (!journal.upserts.containsKey(lt.id)) {
                     journal.upserts[lt.id] = TaskMerge.DirtyRecord(lt, null, System.currentTimeMillis())
                     journalMutated = true
-                }
-                if (online) {
-                    scope.launch {
-                        runCatching { upsertTask(uid, lt) }.onSuccess {
-                            val entry = journal.upserts[lt.id]
-                            if (entry != null && CloudModel.fingerprintTask(entry.task) == CloudModel.fingerprintTask(lt)) {
-                                journal.upserts.remove(lt.id)
-                                saveJournal()
-                            }
-                            cloudTaskBase[lt.id] = lt
-                            taskFp[lt.id] = CloudModel.fingerprintTask(lt)
-                        }
-                    }
                 }
             }
         }
@@ -518,11 +510,29 @@ class CloudSync(
         if (journalMutated) saveJournal()
 
         taskFp = nextFp
+        val firstSync = !hydratedTasks
         hydratedTasks = true
         val googleTasks = localNow.filter { it.source == ItemSource.Google }
         state.update { s ->
             val mergedCloud = cloudTasks.filter { !journal.deletes.containsKey(it.id) }.map { reconciled[it.id] ?: it }
             s.copy(tasks = extras + mergedCloud + googleTasks)
+        }
+        // Upload local-only tasks now (journaled above) through the normal diff, so each is written once.
+        if (firstSync && online) diffTasks(uid, state.value.tasks)
+    }
+
+    /** Deletes a task doc unless that delete is already on its way. */
+    private fun deleteTaskDoc(uid: String, id: String) {
+        if (!deletingTasks.add(id)) return
+        scope.launch {
+            runCatching { deleteDoc(userDoc(uid).collection("tasks").document(CloudModel.sanitizeCloudId(id, "t"))) }
+                .onSuccess {
+                    if (journal.deletes.remove(id) != null) saveJournal()
+                    cloudTaskBase.remove(id)
+                    taskFp.remove(id)
+                    markSynced()
+                }.onFailure(::onError)
+            deletingTasks -= id
         }
     }
 
@@ -562,17 +572,11 @@ class CloudSync(
         val currentIds = HashSet<String>()
 
         // 1. Flush persisted offline deletes first.
+        val localIds = local.mapTo(HashSet()) { it.id }
         for (deletedId in journal.deletes.keys.toList()) {
-            if (local.any { it.id == deletedId }) continue
+            if (deletedId in localIds) continue
             taskFp.remove(deletedId)
-            scope.launch {
-                runCatching { deleteDoc(userDoc(uid).collection("tasks").document(CloudModel.sanitizeCloudId(deletedId, "t"))) }
-                    .onSuccess {
-                        if (journal.deletes.remove(deletedId) != null) saveJournal()
-                        cloudTaskBase.remove(deletedId)
-                        markSynced()
-                    }.onFailure(::onError)
-            }
+            deleteTaskDoc(uid, deletedId)
         }
 
         // 2. Push changed or journaled tasks.
@@ -611,14 +615,7 @@ class CloudSync(
                 journal.upserts.remove(prevId)
                 saveJournal()
             }
-            scope.launch {
-                runCatching { deleteDoc(userDoc(uid).collection("tasks").document(CloudModel.sanitizeCloudId(prevId, "t"))) }
-                    .onSuccess {
-                        if (journal.deletes.remove(prevId) != null) saveJournal()
-                        cloudTaskBase.remove(prevId)
-                        markSynced()
-                    }.onFailure(::onError)
-            }
+            deleteTaskDoc(uid, prevId)
         }
     }
 
@@ -819,7 +816,6 @@ class CloudSync(
     /** Flush-on-hide: send every debounced write now (requirement 4.4). */
     fun flush() {
         val uid = activeUid ?: return
-        if (!configured) return
         for ((id, job) in pendingTask.toMap()) {
             job.cancel()
             val snap = pendingTaskSnap[id] ?: continue
@@ -848,6 +844,12 @@ class CloudSync(
             val payload = pendingPrefsPayload
             pendingPrefsPayload = null
             if (payload != null) scope.launch { runCatching { saveWorkspace(uid, payload) }.onFailure { prefsFp = null } }
+        }
+        pendingNotePrefs?.let { job ->
+            job.cancel()
+            pendingNotePrefs = null
+            val s = state.value
+            scope.launch { runCatching { saveNotePrefs(uid, s.noteFolders, s.collapsedFolders) }.onFailure { notePrefsFp = null } }
         }
     }
 
@@ -936,7 +938,7 @@ class CloudSync(
         upsert(userDoc(uid).collection("preferences").document("notes"), mapOf("ownerId" to uid) + m, m)
     }
 
-    // ---- status, errors, journal, network ---------------------------------------------------------
+    // ---- status, errors, journal ------------------------------------------------------------------
 
     private fun status(f: (CloudStatus) -> CloudStatus) = state.update { it.copy(cloud = f(it.cloud)) }
 
@@ -966,22 +968,5 @@ class CloudSync(
 
     private fun saveJournal() {
         runCatching { journalFile.writeText(json.encodeToString(TaskMerge.Journal.serializer(), journal)) }
-    }
-
-    private fun watchNetwork() {
-        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
-        online = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                scope.launch {
-                    online = true
-                    onStateChanged(state.value) // retry queued work when back online
-                }
-            }
-
-            override fun onLost(network: Network) {
-                scope.launch { online = false }
-            }
-        })
     }
 }

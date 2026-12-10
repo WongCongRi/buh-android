@@ -190,4 +190,14 @@ class GoogleMappingTest {
         assertEquals("\"Asia/Singapore\"", body["end"]!!.jsonObject["timeZone"].toString())
         assertEquals("\"Created from buh. (Work)\"", body["description"].toString())
     }
+
+    @Test
+    fun overnightEventEndsNextDay() {
+        val ev = studio.ai.buh.model.CalendarEvent(
+            id = "x", title = "Night shift", dateKey = "2026-12-01", startTime = "23:00", endTime = "01:00",
+            durationMinutes = 120, calendarName = "Work",
+        )
+        val body = GoogleMapping.eventBody(ev, sg)
+        assertEquals("\"2026-12-02T01:00:00+08:00\"", body["end"]!!.jsonObject["dateTime"].toString())
+    }
 }

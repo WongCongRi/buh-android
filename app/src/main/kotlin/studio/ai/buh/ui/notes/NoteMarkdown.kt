@@ -33,7 +33,7 @@ import studio.ai.buh.ui.theme.BuhFonts
 import studio.ai.buh.ui.theme.codeBg
 
 /** getSegmentClassName (MarkdownLiveField) / getPreviewTokenClass (MarkdownPreviewText). */
-private fun segmentStyle(seg: Segment, kind: LineKind, c: BuhColors, preview: Boolean): SpanStyle? {
+private fun segmentStyle(seg: Segment, c: BuhColors, preview: Boolean): SpanStyle? {
     if (seg.style == Style.Syntax) {
         val glyph = seg.raw.firstOrNull()
         return when {
@@ -84,7 +84,7 @@ fun markdownAnnotated(lines: List<MarkdownLive.Line>, c: BuhColors, preview: Boo
         if (ls != null) pushStyle(ls)
         for (seg in line.segments) {
             if (!seg.visible) continue
-            val ss = segmentStyle(seg, line.kind, c, preview)
+            val ss = segmentStyle(seg, c, preview)
             if (ss != null) withStyle(ss) { append(seg.raw) } else append(seg.raw)
         }
         if (ls != null) pop()

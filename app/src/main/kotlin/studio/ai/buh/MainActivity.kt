@@ -49,10 +49,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Notifications.ensureChannels(this)
         publishLauncherShortcuts()
-        if (savedInstanceState == null) {
-            handleIntent(intent)
-            updates.check()
-        }
+        if (savedInstanceState == null) handleIntent(intent)
+        updates.start(checkStore = savedInstanceState == null)
 
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()

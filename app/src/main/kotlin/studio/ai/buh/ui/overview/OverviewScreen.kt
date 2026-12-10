@@ -13,7 +13,6 @@ import studio.ai.buh.ui.components.buhCard
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +38,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +98,7 @@ class OverviewActions(
     val onSetCalendarExpanded: (Boolean) -> Unit,
     val onAddBlock: (title: String, dateKey: String, start24: String, minutes: Int, calendar: String) -> Unit,
     val onDeleteEvent: (String) -> Unit,
+    val onAddBlockRequestHandled: () -> Unit,
     /** Edit a block: start24 is null for an all-day event (its time isn't changed). */
     val onUpdateEvent: (id: String, title: String, dateKey: String, start24: String?, minutes: Int, calendar: String) -> Unit,
     val onConvertEvent: (CalendarEvent) -> Unit,
@@ -160,7 +161,7 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SectionHeader(listHeading, "$remaining remaining")
             val rows: List<Pair<TaskItem, Boolean>> = primary.map { it to false } + projected.map { it to true }
-            RowsCard(rows, empty = { CardEmpty("No tasks scheduled for ${dayMeta.short}.") }) { (t, isProjected) ->
+            RowsCard(rows, { (t, projected) -> t.id to projected }, empty = { CardEmpty("No tasks scheduled for ${dayMeta.short}.") }) { (t, isProjected) ->
                 TaskRow(
                     task = t,
                     selected = !isProjected && t.id == state.selectedTaskId,
@@ -180,7 +181,7 @@ fun OverviewScreen(state: UiState, inner: Boolean, today: LocalDate, tasks: Task
         if (!inboxHome && pinned.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionHeader("Pinned notes", "${pinned.size} pinned")
-                RowsCard(pinned, empty = {}) { note -> PinnedNoteRow(note) { actions.onOpenNote(note.id) } }
+                RowsCard(pinned, { it.id }, empty = {}) { note -> PinnedNoteRow(note) { actions.onOpenNote(note.id) } }
             }
         }
     }
@@ -270,7 +271,7 @@ private fun PinnedNoteRow(note: NoteItem, onOpen: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             EllipsisText(note.title, bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG))
-            EllipsisText("${note.folder} · ${note.updatedAt}", bodyStyle(12.5f, c.text500, leading = Leading.TIGHT).let { it }, Modifier.padding(top = 2.dp))
+            EllipsisText("${note.folder} · ${note.updatedAt}", bodyStyle(12.5f, c.text500, leading = Leading.TIGHT),Modifier.padding(top = 2.dp))
         }
         Icon(Lucide.ChevronRight, null, Modifier.size(16.dp), tint = c.text300)
     }
@@ -657,10 +658,11 @@ private fun ScheduleSection(state: UiState, dayEvents: List<CalendarEvent>, time
     val c = Buh.colors
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.LaunchedEffect(state.addBlockRequest) {
+    LaunchedEffect(state.addBlockRequest) {
         if (state.addBlockRequest > 0) {
             editingId = null
             showAdd = true
+            actions.onAddBlockRequestHandled() // so returning to this screen doesn't open the form again
         }
     }
     val editing = editingId?.let { id -> state.events.firstOrNull { it.id == id } }
@@ -673,7 +675,7 @@ private fun ScheduleSection(state: UiState, dayEvents: List<CalendarEvent>, time
                 padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), leadingIcon = Lucide.Plus)
         }
         if (editing != null) {
-            androidx.compose.runtime.key(editing.id) {
+            key(editing.id) {
                 BlockForm(state, timeFormat, initial = editing, onCancel = { editingId = null }) { title, date, start, minutes, cal ->
                     actions.onUpdateEvent(editing.id, title, date, start, minutes, cal)
                     editingId = null
@@ -685,7 +687,7 @@ private fun ScheduleSection(state: UiState, dayEvents: List<CalendarEvent>, time
                 showAdd = false
             }
         }
-        RowsCard(dayEvents, empty = { CardEmpty("Open day — no scheduled blocks.", 13f) }) { ev ->
+        RowsCard(dayEvents, { it.id }, empty = { CardEmpty("Open day — no scheduled blocks.", 13f) }) { ev ->
             EventRow(ev, timeFormat, actions) { showAdd = false; editingId = ev.id }
         }
     }

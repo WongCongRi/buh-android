@@ -89,6 +89,7 @@ fun AppShell(state: UiState, vm: BuhViewModel, onExit: () -> Unit) {
             onSetCalendarExpanded = vm::setCalendarExpanded,
             onAddBlock = { title, dateKey, start, minutes, cal -> vm.addBlock(title, dateKey, start, minutes, cal, null) },
             onDeleteEvent = vm::deleteEvent,
+            onAddBlockRequestHandled = vm::consumeAddBlockRequest,
             onUpdateEvent = vm::updateEvent,
             onConvertEvent = vm::convertEventToTask,
             onOpenNote = { vm.openNote(it, returnTo = ScreenId.Home) },

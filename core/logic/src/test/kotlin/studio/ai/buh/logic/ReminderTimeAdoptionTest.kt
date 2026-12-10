@@ -53,6 +53,35 @@ class ReminderTimeAdoptionTest {
         assertEquals(ReminderMode.Exact, t.reminders!!.single().mode)
     }
 
+    @Test fun passedReminderTimeMeansTomorrow() {
+        val t = build("Gym remind me at 8am")
+        assertEquals("2026-12-01", t.dateKey)
+        assertEquals("08:00 AM", t.timeLabel)
+    }
+
+    @Test fun laterReminderTimeStaysToday() {
+        val early = now.withHour(7).withMinute(0)
+        val t = QuickAdd.buildTask("Gym remind me at 8am", defaultInbox = false, availableLists = lists, now = early)!!
+        assertEquals("2026-11-30", t.dateKey)
+        assertEquals("08:00 AM", t.timeLabel)
+    }
+
+    @Test fun reminderAtTheCurrentMinuteMeansTomorrow() {
+        assertEquals("2026-12-01", build("Stretch remind at 10:15am").dateKey)
+    }
+
+    @Test fun explicitTodayKeepsAPassedTime() {
+        val t = build("Gym today remind at 8am")
+        assertEquals("2026-11-30", t.dateKey)
+        assertEquals("08:00 AM", t.timeLabel)
+    }
+
+    @Test fun timedTaskGetsTheNextReminderOccurrence() {
+        val r = build("Meeting 3pm remind at 8am").reminders!!.single()
+        assertEquals("2026-12-01", r.dateKey)
+        assertEquals("08:00", r.time24)
+    }
+
     @Test fun inboxCaptureWithReminderBecomesScheduled() {
         val t = build("Idea remind me at 3pm", explicitList = "Inbox")
         assertFalse(t.isInbox)

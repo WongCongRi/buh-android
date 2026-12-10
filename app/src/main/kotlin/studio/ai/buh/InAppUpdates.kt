@@ -27,10 +27,12 @@ class InAppUpdates(private val activity: ComponentActivity, private val launcher
         }
     }
 
-    fun check() {
+    /** Every Activity instance listens (also after rotation); the store check runs once per launch. */
+    fun start(checkStore: Boolean) {
         val m = manager ?: return
         runCatching {
             m.registerListener(listener)
+            if (!checkStore) return
             m.appUpdateInfo.addOnSuccessListener { info ->
                 when {
                     info.installStatus() == InstallStatus.DOWNLOADED -> downloaded = true

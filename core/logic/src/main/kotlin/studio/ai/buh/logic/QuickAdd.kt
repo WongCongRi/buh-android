@@ -16,6 +16,21 @@ object QuickAdd {
      * is moved later. A task whose explicit day differs from the reminder's day is left unchanged.
      * Applied after the parser, so QuickAddParser itself still matches quickAddParser.ts exactly.
      */
+    /**
+     * Android addition: "remind at 8am" with no day given means the next 8am. At 7am that's today;
+     * at noon it's tomorrow. A day the user did say ("today", "fri") is kept as is.
+     */
+    fun nextOccurrence(parsed: QuickAddParser.Parsed, now: ZonedDateTime): QuickAddParser.Parsed {
+        if (parsed.explicitDate || parsed.timeOnlyReminderIds.isEmpty()) return parsed
+        val today = DateKeys.toKey(now.toLocalDate())
+        val tomorrow = DateKeys.toKey(now.toLocalDate().plusDays(1))
+        val nowHm = "%02d:%02d".format(java.util.Locale.ROOT, now.hour, now.minute)
+        val moved = parsed.reminders.map { r ->
+            if (r.id in parsed.timeOnlyReminderIds && r.dateKey == today && (r.time24 ?: return@map r) <= nowHm) r.copy(dateKey = tomorrow) else r
+        }
+        return parsed.copy(reminders = moved)
+    }
+
     fun adoptReminderTime(parsed: QuickAddParser.Parsed): QuickAddParser.Parsed {
         if (parsed.timeLabel != NO_TIME_SET) return parsed
         val exact = parsed.reminders.firstOrNull { r ->
@@ -46,14 +61,14 @@ object QuickAdd {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
         val parsed = adoptReminderTime(
-            QuickAddParser.parse(
+            nextOccurrence(QuickAddParser.parse(
                 raw = trimmed,
                 nlpEnabled = nlpEnabled,
                 defaultInbox = defaultInbox,
                 availableLists = availableLists,
                 fallbackCategory = explicitList?.takeIf { it.isNotEmpty() },
                 now = now,
-            ),
+            ), now),
         )
         val chosenCategory = explicitList?.takeIf { it.isNotEmpty() } ?: parsed.category
         val recurrence = if (explicitRepeat != null) {

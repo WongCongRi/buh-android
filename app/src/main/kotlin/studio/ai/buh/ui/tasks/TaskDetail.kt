@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -546,6 +547,8 @@ fun TaskDetailSheet(task: TaskItem?, onClose: () -> Unit, content: @Composable (
         ) {
             val drag = remember { Animatable(0f) }
             var dragStart by remember { mutableStateOf(0L) }
+            // Reopened during its close animation: start from the top again, not where the swipe left it.
+            LaunchedEffect(visible) { if (visible) drag.snapTo(0f) }
             Column(
                 Modifier
                     .fillMaxWidth()

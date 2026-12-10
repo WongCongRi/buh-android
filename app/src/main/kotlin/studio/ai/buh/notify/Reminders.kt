@@ -1,5 +1,7 @@
 package studio.ai.buh.notify
 
+import studio.ai.buh.google.GoogleSyncWorker
+import studio.ai.buh.model.ItemSource
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
@@ -24,14 +26,16 @@ import studio.ai.buh.model.AppSettings
 import studio.ai.buh.model.TaskItem
 import studio.ai.buh.model.TimeFormat
 import studio.ai.buh.state.AppStore
+import studio.ai.buh.state.Snapshot
 import java.io.File
 import java.time.Instant
 
 /** Reminder actions coming from notifications / alarms, delivered to the live app state if it is running. */
 sealed interface ReminderEvent {
-    data class Fired(val taskId: String, val reminderId: String, val atMs: Long) : ReminderEvent
-    data class Snooze(val taskId: String, val reminderId: String, val atMs: Long) : ReminderEvent
-    data class Done(val taskId: String, val reminderId: String, val atMs: Long) : ReminderEvent
+    val taskId: String
+    data class Fired(override val taskId: String, val reminderId: String, val atMs: Long) : ReminderEvent
+    data class Snooze(override val taskId: String, val reminderId: String, val atMs: Long) : ReminderEvent
+    data class Done(override val taskId: String, val reminderId: String, val atMs: Long) : ReminderEvent
 }
 
 object ReminderBus {
@@ -299,28 +303,23 @@ class ReminderReceiver : BroadcastReceiver() {
     /** Live app state if it is running, otherwise the saved snapshot (then re-arm alarms from it). */
     private fun deliver(context: Context, event: ReminderEvent) {
         if (ReminderBus.hasListener && ReminderBus.events.tryEmit(event)) return
-        val store = AppStore(snapshotFile(context))
-        val saved = store.load() ?: return
-        val tasks = when (event) {
-            is ReminderEvent.Fired -> ReminderSchedule.markFired(saved.tasks, event.taskId, event.reminderId, event.atMs)
-            is ReminderEvent.Snooze -> ReminderSchedule.snooze(
-                saved.tasks, event.taskId, event.reminderId, event.atMs, ReminderSchedule.snoozedReminder(event.atMs),
+        var google = false
+        val updated = Snapshot.update(AppStore(snapshotFile(context))) { saved ->
+            google = saved.tasks.any { it.id == event.taskId && it.source == ItemSource.Google }
+            saved.copy(
+                tasks = when (event) {
+                    is ReminderEvent.Fired -> ReminderSchedule.markFired(saved.tasks, event.taskId, event.reminderId, event.atMs)
+                    is ReminderEvent.Snooze -> ReminderSchedule.snooze(
+                        saved.tasks, event.taskId, event.reminderId, event.atMs, ReminderSchedule.snoozedReminder(event.atMs),
+                    )
+                    is ReminderEvent.Done -> ReminderSchedule.done(saved.tasks, event.taskId, event.atMs, Instant.ofEpochMilli(event.atMs).toString()).tasks
+                },
             )
-            is ReminderEvent.Done -> ReminderSchedule.done(saved.tasks, event.taskId, event.atMs, Instant.ofEpochMilli(event.atMs).toString()).tasks
-        }
-        val updated = saved.copy(tasks = tasks)
-        store.save(updated)
+        } ?: return // the open app took the change (it re-arms alarms and sends Google edits itself)
         if (event !is ReminderEvent.Fired) {
             ReminderScheduler.reschedule(context, updated.tasks, updated.settings)
             // Done / Snooze on a Google Task with the app closed: send it to Google straight away.
-            val taskId = when (event) {
-                is ReminderEvent.Fired -> event.taskId
-                is ReminderEvent.Snooze -> event.taskId
-                is ReminderEvent.Done -> event.taskId
-            }
-            if (saved.tasks.any { it.id == taskId && it.source == studio.ai.buh.model.ItemSource.Google }) {
-                studio.ai.buh.google.GoogleSyncWorker.flushSoon(context)
-            }
+            if (google) GoogleSyncWorker.flushSoon(context)
         }
     }
 }

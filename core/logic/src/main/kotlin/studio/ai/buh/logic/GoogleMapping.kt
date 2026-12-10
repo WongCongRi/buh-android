@@ -499,6 +499,8 @@ object GoogleMapping {
                 val startDt: ZonedDateTime = LocalDateTime.of(startDate, st).atZone(zone)
                 var endDt: ZonedDateTime = parseHm(ev.endTime)?.let { LocalDateTime.of(endDate, it).atZone(zone) }
                     ?: startDt.plusMinutes(ev.durationMinutes.coerceAtLeast(15).toLong())
+                // 23:00–01:00 on one day runs overnight; anything else that doesn't end after it starts gets an hour.
+                if (endDt.isBefore(startDt) && ev.endDateKey == null) endDt = endDt.plusDays(1)
                 if (!endDt.isAfter(startDt)) endDt = startDt.plusHours(1)
                 val fmt = DateTimeFormatter.ISO_OFFSET_DATE_TIME
                 put("start", buildJsonObject { put("dateTime", startDt.toOffsetDateTime().format(fmt)); put("timeZone", zone.id) })

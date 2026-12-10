@@ -34,7 +34,7 @@ object LookupMarkdown {
     private val OL_ITEM = Regex("^(\\s*)(\\d+)[.)]\\s+(.+\\S)\\s*$")
     private val IMAGE = Regex("!\\[[^\\]]*\\]\\(https?://[^\\s)]+\\)", RegexOption.IGNORE_CASE)
     private val FENCE = Regex("^(```|~~~)\\s*([a-zA-Z0-9_+-]*)\\s*$")
-    private val HEADING = Regex("^(#{1,6})\\s+(.+?)\\s*#*$")
+    private val HEADING = Regex("^(#{1,6})\\s+(.+?)(?:\\s+#+)?\\s*$") // a closing "#" run needs a space before it ("# C#" keeps its #)
     private val HEADING_START = Regex("^#{1,6}\\s+")
     private val RULE = Regex("^([-*_])(?:\\s*\\1){2,}$")
     private val QUOTE = Regex("^>\\s?")
@@ -64,7 +64,8 @@ object LookupMarkdown {
 
     private fun tableSeparator(line: String): List<Align>? {
         val t = line.trim()
-        if ('-' !in t || !SEPARATOR_LINE.matches(t)) return null
+        // Needs a pipe: a bare "---" under a line that happens to contain "|" is a rule, not a table.
+        if ('-' !in t || '|' !in t || !SEPARATOR_LINE.matches(t)) return null
         val cells = splitTableRow(t)
         if (cells.isEmpty()) return null
         return cells.map { cell ->

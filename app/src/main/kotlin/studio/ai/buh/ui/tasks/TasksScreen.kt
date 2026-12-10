@@ -2,6 +2,7 @@
 
 package studio.ai.buh.ui.tasks
 
+import studio.ai.buh.model.ItemSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -66,7 +66,7 @@ class TaskActions(
 
 /** "Send to Google Tasks" is offered on buh. tasks once Google Tasks is connected. */
 fun sendToGoogleAction(state: UiState, task: TaskItem, actions: TaskActions): (() -> Unit)? =
-    if (state.google.connected && state.settings.googleTasksSync && task.source != studio.ai.buh.model.ItemSource.Google) {
+    if (state.google.connected && state.settings.googleTasksSync && task.source != ItemSource.Google) {
         { actions.onSendToGoogle(task.id) }
     } else {
         null
@@ -153,7 +153,7 @@ fun TasksScreen(state: UiState, inner: Boolean, today: LocalDate, actions: TaskA
     } else {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 96.dp)) { list() }
-            TaskDetailSheet(task = if (state.selectedTaskId != null) selectedTask else null, onClose = { actions.onSelect(null) }) { t ->
+            TaskDetailSheet(task = selectedTask, onClose = { actions.onSelect(null) }) { t ->
                 TaskDetailPane(
                     task = t,
                     taskLists = state.taskLists,
@@ -221,6 +221,7 @@ private fun TaskListColumn(
 
         RowsCard(
             items = tasks,
+            keyOf = { it.id },
             empty = {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("No tasks match this view", style = bodyStyle(14.5f, c.text700, FontWeight.Medium), textAlign = TextAlign.Center)
@@ -244,7 +245,8 @@ private fun TaskListColumn(
 }
 
 @Composable
-fun ListDropdown(options: List<String>, selected: String?, onSelect: (String?) -> Unit, allLabel: String = "All lists") {
+fun ListDropdown(options: List<String>, selected: String?, onSelect: (String?) -> Unit) {
+    val allLabel = "All lists"
     val c = Buh.colors
     var open by rememberSaveable { mutableStateOf(false) }
     Box {

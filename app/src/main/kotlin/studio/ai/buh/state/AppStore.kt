@@ -52,6 +52,42 @@ fun UiState.toPersisted() = PersistedState(
     lookupIncludeAgenda = lookupIncludeAgenda,
 )
 
+/**
+ * Every load → change → save of the snapshot goes through here, so the open app, background
+ * Google sync and notification actions never overwrite each other. Once the app has loaded the
+ * snapshot, changes go into the live app (queued until it's ready) instead of the file it will
+ * later save over.
+ */
+object Snapshot {
+    private val lock = Any()
+    private var appOpen = false
+    private var live: ((PersistedState) -> PersistedState) -> Unit = {}
+    private var attached = false
+    private val queued = ArrayList<(PersistedState) -> PersistedState>()
+
+    fun openApp(store: AppStore): PersistedState? = synchronized(lock) { appOpen = true; store.load() }
+
+    fun attach(apply: ((PersistedState) -> PersistedState) -> Unit) = synchronized(lock) {
+        live = apply; attached = true
+        queued.forEach(apply); queued.clear()
+    }
+
+    /** The app is going away: [finalSave] runs under the lock, then changes go to the file again. */
+    fun closeApp(finalSave: () -> Unit) = synchronized(lock) {
+        finalSave()
+        appOpen = false; attached = false; live = {}
+    }
+
+    /** Returns the saved state when the file was changed; null when the change went to the open app (or there's no file). */
+    fun update(store: AppStore, change: (PersistedState) -> PersistedState): PersistedState? = synchronized(lock) {
+        when {
+            attached -> { live(change); null }
+            appOpen -> { queued += change; null }
+            else -> store.load()?.let(change)?.also(store::save)
+        }
+    }
+}
+
 /** Atomic JSON file store in the app's private files directory. */
 class AppStore(private val file: File) {
     private val json = Json {

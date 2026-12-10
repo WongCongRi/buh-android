@@ -2,6 +2,8 @@
 
 package studio.ai.buh.ui.screens
 
+import studio.ai.buh.model.ItemSource
+import studio.ai.buh.logic.TimeFormats
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -36,7 +38,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -56,13 +57,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import studio.ai.buh.logic.AccentColors
-import studio.ai.buh.model.NoteBlockType
 import studio.ai.buh.model.TimeFormat
 import studio.ai.buh.state.BuhViewModel
 import studio.ai.buh.state.UiState
 import studio.ai.buh.ui.components.Chip
 import studio.ai.buh.ui.components.ChipTone
-import studio.ai.buh.ui.components.EllipsisText
 import studio.ai.buh.ui.components.DragHandle
 import studio.ai.buh.ui.components.DragOverlay
 import studio.ai.buh.ui.components.DragReorderState
@@ -275,6 +274,7 @@ private fun Stepper(value: String, unit: String, canDown: Boolean, canUp: Boolea
 private fun SyncSection(state: UiState, vm: BuhViewModel) {
     val c = Buh.colors
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val cloud = state.cloud
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("Sync & Backup")
@@ -308,7 +308,7 @@ private fun SyncSection(state: UiState, vm: BuhViewModel) {
                     else -> {
                         Row(
                             Modifier.fillMaxWidth().clip(Buh.shapes.button).background(c.card).border(1.dp, c.cardBorder, Buh.shapes.button)
-                                .plainClickable(enabled = !cloud.signingIn) { vm.signInWithGoogle(context) }
+                                .plainClickable(enabled = !cloud.signingIn) { scope.launch { vm.signInWithGoogle(context) } }
                                 .padding(vertical = 10.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
@@ -399,8 +399,8 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                     }
                 }
             } else {
-                val googleTasks = state.tasks.count { it.source == studio.ai.buh.model.ItemSource.Google }
-                val googleEvents = state.events.count { it.source == studio.ai.buh.model.ItemSource.Google }
+                val googleTasks = state.tasks.count { it.source == ItemSource.Google }
+                val googleEvents = state.events.count { it.source == ItemSource.Google }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(g.email ?: "Google account", style = bodyStyle(15f, c.text900, FontWeight.Medium, Leading.SNUG), maxLines = 1)
@@ -436,7 +436,7 @@ private fun GoogleSection(state: UiState, vm: BuhViewModel) {
                 SettingRow("Save new items to Google", "New tasks and blocks go to Google") {
                     Toggle(g.autoPush) { vm.setGoogleAutoPush(it) }
                 }
-                val localOpen = state.tasks.count { it.source != studio.ai.buh.model.ItemSource.Google && !it.completed }
+                val localOpen = state.tasks.count { it.source != ItemSource.Google && !it.completed }
                 if (state.settings.googleTasksSync && localOpen > 0) {
                     Hairline()
                     SettingRow(
@@ -658,7 +658,7 @@ private fun IconAction(icon: ImageVector, description: String, enabled: Boolean 
 
 private fun syncClock(ms: Long, format: TimeFormat): String {
     val t = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
-    return studio.ai.buh.logic.TimeFormats.formatTimeDisplay(studio.ai.buh.logic.TimeFormats.toStoredLabel(t.hour, t.minute), format)
+    return TimeFormats.formatTimeDisplay(TimeFormats.toStoredLabel(t.hour, t.minute), format)
 }
 
 /** SettingsScreen.tsx → Notifications. */

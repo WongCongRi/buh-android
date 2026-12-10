@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -26,7 +25,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -103,12 +104,12 @@ class DragReorderState {
 
 /** The grip a row is dragged by. [onDrop] runs when the finger lifts. */
 @Composable
-fun DragHandle(state: DragReorderState, key: Any, description: String, modifier: Modifier = Modifier, onDrop: () -> Unit) {
+fun DragHandle(state: DragReorderState, key: Any, description: String, onDrop: () -> Unit) {
     val c = Buh.colors
     val haptics = LocalHapticFeedback.current
     val drop by rememberUpdatedState(onDrop)
     Box(
-        modifier.size(width = 28.dp, height = 40.dp).pointerInput(key) {
+        Modifier.size(width = 28.dp, height = 40.dp).pointerInput(key) {
             detectDragGestures(
                 onDragStart = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -158,10 +159,13 @@ fun BoxScope.DragOverlay(state: DragReorderState, lineY: Float?, row: @Composabl
 }
 
 /** On the Box that holds the list and its [DragOverlay]. */
-fun Modifier.dragContainer(state: DragReorderState): Modifier = onGloballyPositioned { state.setContainer(it.boundsInRoot()) }
+fun Modifier.dragContainer(state: DragReorderState): Modifier = onGloballyPositioned { state.setContainer(it.rootRect()) }
+
+/** Full bounds even when scrolled partly out of view (boundsInRoot would clip them). */
+private fun LayoutCoordinates.rootRect() = Rect(positionInRoot(), size.toSize())
 
 /** On each draggable row (and on each group a row can be dropped into). */
-fun Modifier.dragItem(state: DragReorderState, key: Any): Modifier = onGloballyPositioned { state.setItem(key, it.boundsInRoot()) }
+fun Modifier.dragItem(state: DragReorderState, key: Any): Modifier = onGloballyPositioned { state.setItem(key, it.rootRect()) }
 
 /** Faded while its lifted copy is being dragged. */
 fun Modifier.draggedPlaceholder(state: DragReorderState, key: Any): Modifier =

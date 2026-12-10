@@ -5,13 +5,11 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -275,7 +274,7 @@ fun TaskMetaRow(
 
 /** Title with the left-to-right strike sweep (280ms, 45ms delay) while celebrating. */
 @Composable
-fun TaskTitle(title: String, completed: Boolean, celebrating: Boolean, modifier: Modifier = Modifier) {
+fun TaskTitle(title: String, completed: Boolean, celebrating: Boolean) {
     val c = Buh.colors
     val sweep = remember { Animatable(1f) }
     LaunchedEffect(celebrating) {
@@ -289,7 +288,7 @@ fun TaskTitle(title: String, completed: Boolean, celebrating: Boolean, modifier:
     val strike = c.text400
     Text(
         title,
-        modifier = modifier.drawWithContent {
+        modifier = Modifier.drawWithContent {
             drawContent()
             if (celebrating) {
                 val y = size.height * 0.52f
@@ -342,15 +341,15 @@ fun TaskRow(
     }
 }
 
-/** A card containing rows separated by hairlines. */
+/** A card containing rows separated by hairlines; [keyOf] keeps each row's state with its item. */
 @Composable
-fun <T> RowsCard(items: List<T>, empty: @Composable () -> Unit, row: @Composable (T) -> Unit) {
+fun <T> RowsCard(items: List<T>, keyOf: (T) -> Any, empty: @Composable () -> Unit, row: @Composable (T) -> Unit) {
     Column(Modifier.fillMaxWidth().buhCard()) {
         if (items.isEmpty()) {
             empty()
         } else {
             items.forEachIndexed { i, item ->
-                row(item)
+                key(keyOf(item)) { row(item) }
                 if (i < items.lastIndex) Hairline()
             }
         }

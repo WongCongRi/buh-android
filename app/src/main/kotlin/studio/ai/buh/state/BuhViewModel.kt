@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
@@ -165,7 +166,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     private val initialToday = DateKeys.today()
     private val store = AppStore(File(app.filesDir, "buh_state_v2.json"))
 
-    private val _state = MutableStateFlow(initialState(store.load()))
+    private val _state = MutableStateFlow(initialState(Snapshot.openApp(store)))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var exitArmedUntil = 0L
@@ -206,13 +207,12 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * One Google sign-in for everything: buh. Cloud first, then Calendar + Tasks access for the
-     * same account (a single consent screen the first time, silent after that).
+     * same account (a single consent screen the first time, silent after that). Runs in the
+     * screen's scope, so the Activity it needs for the account picker isn't kept after it's gone.
      */
-    fun signInWithGoogle(activity: android.content.Context) {
-        viewModelScope.launch {
-            val email = cloud.signIn(activity) ?: return@launch
-            if (!GoogleSync.isConnected) connectGoogle(email)
-        }
+    suspend fun signInWithGoogle(activity: Context) {
+        val email = cloud.signIn(activity) ?: return
+        if (!GoogleSync.isConnected) connectGoogle(email)
     }
 
     /** Signing out of Google signs out of buh. Cloud and stops Calendar + Tasks sync together. */
@@ -377,7 +377,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncGoogleNow() = googleSyncNow()
 
-    fun setGoogleAutoPush(on: Boolean) = GoogleSync.setAutoPush(on)
+    fun setGoogleAutoPush(on: Boolean) { viewModelScope.launch { GoogleSync.setAutoPush(on) } }
 
     /** Turning a service off removes its mirrored items from this device only. */
     fun setGoogleTasksSync(on: Boolean) {
@@ -443,6 +443,9 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         if (GoogleSync.liveHost === googleHost) GoogleSync.liveHost = null
+        Snapshot.closeApp { store.save(_state.value.toPersisted()) }
+        cloud.close()
+        runCatching { getApplication<Application>().getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(network) }
         super.onCleared()
     }
 
@@ -466,6 +469,13 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         // Google Calendar & Tasks: status for Settings/banner, and sending local edits as they happen.
         GoogleSync.init(app)
         GoogleSync.liveHost = googleHost
+        // Background sync / notification actions while the app is open change the live state.
+        Snapshot.attach { change ->
+            _state.update { s ->
+                val p = change(s.toPersisted())
+                s.copy(tasks = p.tasks, events = p.events, notes = p.notes, noteFolders = p.noteFolders)
+            }
+        }
         if (GoogleSync.isConnected) GoogleSyncWorker.schedulePeriodic(app)
         viewModelScope.launch {
             GoogleSync.status.collect { st ->
@@ -508,7 +518,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
                 // activeReminderAlerts: an in-app card (newest first, at most 3) while the app is open.
                 val task = s.tasks.firstOrNull { it.id == event.taskId }
                 val alerts = if (task == null) s.reminderAlerts else {
-                    val time = studio.ai.buh.logic.TimeFormats.formatTimeDisplay(task.timeLabel, s.settings.timeFormat ?: TimeFormat.H24)
+                    val time = TimeFormats.formatTimeDisplay(task.timeLabel, s.settings.timeFormat ?: TimeFormat.H24)
                     val alert = ReminderAlert(
                         id = "${event.taskId}:${event.reminderId}",
                         taskId = task.id, reminderId = event.reminderId, title = task.title.ifEmpty { "Task reminder" },
@@ -772,8 +782,10 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         }
         _state.update { s -> s.copy(events = s.events.map { if (it.id == id) updated else it }) }
         if (old.source == ItemSource.Google) {
-            GoogleSync.markEventEdited(id)
-            googleSyncNow()
+            viewModelScope.launch {
+                GoogleSync.markEventEdited(id)
+                googleSyncNow()
+            }
         }
     }
 
@@ -907,7 +919,6 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** handleCreateNote: `n-${Date.now()}`, prepended, sortOrder below the current minimum, one empty paragraph. */
     /** Assistant "create a note" / share-to-buh. (CREATE_NOTE, SEND text/plain): a new note holding the text. */
     fun createNoteFromText(title: String?, text: String?) {
         createNote(null)
@@ -927,6 +938,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** handleCreateNote: `n-${Date.now()}`, prepended, sortOrder below the current minimum, one empty paragraph. */
     fun createNote(folder: String?) = _state.update { s0 ->
         val s = finalizeNote(s0, s0.activeNote?.id)
         val now = System.currentTimeMillis()
@@ -987,6 +999,8 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     fun setNoteShiftMode(on: Boolean) = _state.update { it.copy(noteShiftMode = on) }
 
     fun consumeFocusTitle() = _state.update { it.copy(focusTitleNoteId = null) }
+
+    fun consumeAddBlockRequest() = _state.update { it.copy(addBlockRequest = 0) }
 
     /**
      * handleReorderNote: move a note to [targetIndex] within [targetFolder] (list order is the
@@ -1143,14 +1157,16 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         return cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
+    /** Online/offline for the UI and buh. Cloud (a change re-runs the cloud diff, retrying queued writes). */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { _state.update { it.copy(online = true) } }
+        override fun onLost(network: Network) { _state.update { it.copy(online = connectedNow()) } }
+    }
+
     init {
-        val cm = app.getSystemService(ConnectivityManager::class.java)
-        if (cm != null) {
+        app.getSystemService(ConnectivityManager::class.java)?.let { cm ->
             _state.update { it.copy(online = connectedNow()) }
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { _state.update { it.copy(online = true) } }
-                override fun onLost(network: Network) { _state.update { it.copy(online = connectedNow()) } }
-            })
+            cm.registerDefaultNetworkCallback(network)
         }
     }
 
@@ -1242,7 +1258,11 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         if (snapshot.isEmpty()) return
         _state.update { it.copy(lookupEntries = emptyList(), lookupSelectedId = null, lookupError = null) }
         flashUndo(if (snapshot.size == 1) "Cleared 1 Lookup chat" else "Cleared ${snapshot.size} Lookup chats") {
-            _state.update { it.copy(lookupEntries = snapshot) }
+            // Keep chats asked during the undo window (newest last).
+            _state.update { s ->
+                val restored = snapshot.mapTo(HashSet()) { it.id }
+                s.copy(lookupEntries = (snapshot + s.lookupEntries.filterNot { it.id in restored }).takeLast(Lookup.MAX_ENTRIES))
+            }
         }
     }
 

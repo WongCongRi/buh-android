@@ -25,7 +25,6 @@ import studio.ai.buh.model.VisualStyle
 
 /** Tailwind stone palette used throughout the web app. */
 object Stone {
-    val s50 = Color(0xFFFAFAF9)
     val s100 = Color(0xFFF5F5F4)
     val s200 = Color(0xFFE7E5E4)
     val s300 = Color(0xFFD6D3D1)

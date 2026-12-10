@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -132,7 +133,7 @@ object GoogleSync {
     private val mutex = Mutex()
 
     private lateinit var appContext: Context
-    private var meta = GoogleSyncMeta()
+    @Volatile private var meta = GoogleSyncMeta()
 
     private val _status = MutableStateFlow(GoogleStatus())
     val status: StateFlow<GoogleStatus> = _status.asStateFlow()
@@ -157,12 +158,10 @@ object GoogleSync {
 
     val isConnected: Boolean get() = meta.connected
     val autoPush: Boolean get() = meta.connected && meta.autoPush
-    val lastSyncedAtMs: Long? get() = meta.lastSyncedAtMs
 
     /** A Google event was edited in buh.: send it on the next run (and keep the local copy until then). */
-    @Synchronized
-    fun markEventEdited(localId: String) {
-        if (!::appContext.isInitialized || localId in meta.pendingEventEdits) return
+    suspend fun markEventEdited(localId: String) = mutex.withLock {
+        if (!::appContext.isInitialized || localId in meta.pendingEventEdits) return@withLock
         meta = meta.copy(pendingEventEdits = meta.pendingEventEdits + localId)
         saveMeta()
     }
@@ -258,7 +257,7 @@ object GoogleSync {
         publish()
     }
 
-    fun setAutoPush(on: Boolean) {
+    suspend fun setAutoPush(on: Boolean) = mutex.withLock {
         meta = meta.copy(autoPush = on)
         saveMeta()
         publish()
@@ -387,6 +386,8 @@ object GoogleSync {
                 Outcome.NeedsReconnect
             } catch (e: IOException) {
                 Outcome.Offline
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorText = "Couldn't sync with Google right now. buh. will try again automatically."
                 Outcome.Failed
@@ -551,7 +552,7 @@ object GoogleSync {
             try {
                 val full = GoogleMapping.eventBody(ev, zone)
                 // Keep the event's own description; an instance of a series can't carry a recurrence rule.
-                val patch = kotlinx.serialization.json.JsonObject(
+                val patch = JsonObject(
                     full.filterKeys { it != "description" && (ev.recurringEventId == null || it != "recurrence") },
                 )
                 api.patchEvent(gid, patch)

@@ -119,4 +119,12 @@ class LookupTest {
             spans,
         )
     }
+
+    @Test
+    fun markdownHeadingKeepsAttachedHashAndRuleAfterPipeText() {
+        assertEquals(LookupMarkdown.Block.Heading(2, "Learn C#"), LookupMarkdown.parse("## Learn C#")[0])
+        assertEquals(LookupMarkdown.Block.Heading(1, "Title"), LookupMarkdown.parse("# Title ##")[0])
+        val blocks = LookupMarkdown.parse("either a | b\n---\nafter")
+        assertEquals(LookupMarkdown.Block.Rule, blocks[1])
+    }
 }

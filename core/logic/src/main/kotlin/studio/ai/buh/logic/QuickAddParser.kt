@@ -28,6 +28,8 @@ object QuickAddParser {
         val explicitDate: Boolean,
         val reminders: List<TaskReminder>,
         val recurrence: RecurrenceRule? = null,
+        /** Android-only (not part of the web output): exact reminders given a time but no day ("remind at 8am"). */
+        val timeOnlyReminderIds: Set<String> = emptySet(),
     )
 
     enum class TokenKind(val id: String) {
@@ -622,6 +624,7 @@ object QuickAddParser {
             explicitDate = explicitDate,
             reminders = ReminderLabels.dedupe(reminders),
             recurrence = recurrence,
+            timeOnlyReminderIds = pendingTimeOnlyExact.mapNotNullTo(HashSet()) { reminders.getOrNull(it)?.id },
         )
     }
 }

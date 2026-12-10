@@ -24,7 +24,7 @@ object DemoSeed {
     val EVENT_IDS = setOf("ev-1", "ev-2", "ev-3", "ev-4", "ev-5", "ev-6")
     val NOTE_IDS = setOf("n-1", "n-2", "n-3")
 
-    fun tasks(today: LocalDate = DateKeys.today()): List<TaskItem> {
+    fun tasks(today: LocalDate): List<TaskItem> {
         val d0 = DateKeys.toKey(today)
         val d1 = DateKeys.toKey(today.plusDays(1))
         val d2 = DateKeys.toKey(today.plusDays(2))
@@ -56,7 +56,7 @@ object DemoSeed {
         )
     }
 
-    fun events(today: LocalDate = DateKeys.today()): List<CalendarEvent> {
+    fun events(today: LocalDate): List<CalendarEvent> {
         val d0 = DateKeys.toKey(today)
         return listOf(
             CalendarEvent("ev-1", "Design Sync — Adaptive Layout", d0, null, "09:30", "10:15", 45, "Work", location = "Studio Room B", source = ItemSource.Local),

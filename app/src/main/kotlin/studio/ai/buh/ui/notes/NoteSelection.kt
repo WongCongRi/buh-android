@@ -116,25 +116,24 @@ private fun touch(downTime: Long, at: Long, action: Int, p: Offset): MotionEvent
  * Skipped when the field already selected something itself.
  */
 @Composable
-internal fun Modifier.doubleTapHolds(value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, holder: HoldOnDoubleTap): Modifier {
+internal fun Modifier.doubleTapHolds(value: TextFieldValue, holder: HoldOnDoubleTap): Modifier {
     val current by rememberUpdatedState(value)
-    val change by rememberUpdatedState(onValueChange)
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val normalLongPress = LocalViewConfiguration.current.longPressTimeoutMillis
     val doubleTapWindow = LocalViewConfiguration.current.doubleTapTimeoutMillis
-    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var injecting by remember { mutableStateOf(false) }
+    // Only read from gesture code, never during composition: plain fields, so layout doesn't write state.
+    val g = remember { HoldGesture() }
 
     fun holdAt(local: Offset, tapAt: Long) {
-        if (injecting) return
+        if (g.injecting) return
         scope.launch {
             delay(60) // the field's own double tap lands first
             // Current Compose selects the word itself (handles + menu): nothing to do.
             if (!current.selection.collapsed) return@launch
-            val c = coords?.takeIf { it.isAttached } ?: return@launch
+            val c = g.coords?.takeIf { it.isAttached } ?: return@launch
             val p = c.localToRoot(local)
-            injecting = true
+            g.injecting = true
             holder.fast = true
             try {
                 withFrameNanos { }
@@ -151,13 +150,13 @@ internal fun Modifier.doubleTapHolds(value: TextFieldValue, onValueChange: (Text
                 touch(t0, t1, MotionEvent.ACTION_UP, p).also { view.dispatchTouchEvent(it); it.recycle() }
             } finally {
                 holder.fast = false
-                injecting = false
+                g.injecting = false
             }
         }
     }
 
     return this
-        .onGloballyPositioned { coords = it }
+        .onGloballyPositioned { g.coords = it }
         .pointerInput(Unit) {
             var lastUpTime = 0L
             var lastUpPos = Offset.Zero
@@ -178,7 +177,7 @@ internal fun Modifier.doubleTapHolds(value: TextFieldValue, onValueChange: (Text
                 }
                 val u = up
                 when {
-                    injecting || u == null || u.uptimeMillis - down.uptimeMillis >= normalLongPress -> lastUpTime = 0L
+                    g.injecting || u == null || u.uptimeMillis - down.uptimeMillis >= normalLongPress -> lastUpTime = 0L
                     second -> {
                         lastUpTime = 0L
                         holdAt(u.position, down.uptimeMillis)
@@ -190,4 +189,9 @@ internal fun Modifier.doubleTapHolds(value: TextFieldValue, onValueChange: (Text
                 }
             }
         }
+}
+
+private class HoldGesture {
+    var coords: LayoutCoordinates? = null
+    var injecting = false
 }

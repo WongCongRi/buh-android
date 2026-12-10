@@ -190,8 +190,9 @@ fun QuickAddSheet(state: UiState, inner: Boolean, vm: BuhViewModel) {
 
     // fabParsedPreview
     val parsed = remember(text, listChoice, nlp, state.taskLists, defaultInbox, state.todayKey) {
+        val now = ZonedDateTime.now()
         QuickAdd.adoptReminderTime(
-            QuickAddParser.parse(text, nlp, defaultInbox, state.taskLists, listChoice, ZonedDateTime.now()) { "preview" },
+            QuickAdd.nextOccurrence(QuickAddParser.parse(text, nlp, defaultInbox, state.taskLists, listChoice, now) { "preview" }, now),
         )
     }
     val effectiveList = listChoice ?: parsed.category
@@ -349,8 +350,9 @@ fun MoreDrawer(open: Boolean, openTaskCount: Int, onClose: () -> Unit, onOpen: (
 }
 
 private sealed interface SearchHit {
-    data class TaskHit(val task: TaskItem, val snippet: String?) : SearchHit
-    data class NoteHit(val note: NoteItem, val snippet: String?) : SearchHit
+    val key: String
+    data class TaskHit(val task: TaskItem, val snippet: String?) : SearchHit { override val key get() = "t:" + task.id }
+    data class NoteHit(val note: NoteItem, val snippet: String?) : SearchHit { override val key get() = "n:" + note.id }
 }
 
 private fun search(state: UiState, raw: String): List<SearchHit> {
@@ -413,7 +415,7 @@ fun SearchOverlay(state: UiState, vm: BuhViewModel) {
                 }
                 Hairline()
                 LazyColumn(Modifier.fillMaxWidth()) {
-                    items(hits) { hit -> SearchRow(hit, state) { open(hit) } }
+                    items(hits, key = { it.key }) { hit -> SearchRow(hit) { open(hit) } }
                 }
             }
         }
@@ -421,7 +423,7 @@ fun SearchOverlay(state: UiState, vm: BuhViewModel) {
 }
 
 @Composable
-private fun SearchRow(hit: SearchHit, state: UiState, onClick: () -> Unit) {
+private fun SearchRow(hit: SearchHit, onClick: () -> Unit) {
     val c = Buh.colors
     Row(Modifier.fillMaxWidth().plainClickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         val icon = if (hit is SearchHit.TaskHit) Lucide.SquareCheckBig else Lucide.FileText

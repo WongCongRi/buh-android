@@ -40,7 +40,6 @@ object Lucide {
         }.build()
 
     private val dashboardPaths = listOf(rect(3f, 3f, 7f, 9f, 1f), rect(14f, 3f, 7f, 5f, 1f), rect(14f, 12f, 7f, 9f, 1f), rect(3f, 16f, 7f, 5f, 1f))
-    private val helpPaths = listOf(circle(12f, 12f, 10f), "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01")
 
     val LayoutDashboard = build("LayoutDashboard", dashboardPaths)
     val Inbox = build(
@@ -54,11 +53,7 @@ object Lucide {
         "SquareCheckBig",
         listOf("M21 10.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.5", "m9 11 3 3L22 4"),
     )
-    val CircleHelp = build("CircleHelp", helpPaths)
-
-    /** Lookup tab uses a thinner stroke: 1.9 in the bottom bar, 1.85 in the rail. */
-    val CircleHelpBar = build("CircleHelpBar", helpPaths, 1.9f)
-    val CircleHelpRail = build("CircleHelpRail", helpPaths, 1.85f)
+    val CircleHelp = build("CircleHelp", listOf(circle(12f, 12f, 10f), "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01"))
 
     val FileText = build(
         "FileText",
