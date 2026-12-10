@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -458,6 +459,7 @@ private fun PlaceholderField(
     modifier: Modifier,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    preview: (@Composable (startEditing: (caret: Int) -> Unit) -> Unit)? = null,
 ) {
     val hold = remember { HoldOnDoubleTap() }
     // Keep the caret (not the whole field) in view: after typing, moving it, and once the keyboard is up.
@@ -490,8 +492,17 @@ private fun PlaceholderField(
         val (c, r) = caretRect() ?: return@LaunchedEffect
         scroller.reveal(c, r, margin, imeTarget, animate = false)
     }
+    // A read-only view (e.g. a Markdown table grid) while not editing; the field stays composed, at no
+    // height, so it can still take focus. Tapping the view puts the caret there and starts editing.
+    val fieldFocus = remember { FocusRequester() }
+    val showPreview = preview != null && !focused
     Box(modifier) {
-        if (value.text.isEmpty() && placeholder.isNotEmpty()) {
+        if (showPreview) {
+            preview!!.invoke { pos ->
+                onValueChange(value.copy(selection = TextRange(pos.coerceIn(0, value.text.length))))
+                runCatching { fieldFocus.requestFocus() }
+            }
+        } else if (value.text.isEmpty() && placeholder.isNotEmpty()) {
             Text(placeholder, style = style.copy(color = placeholderColor, textDecoration = null), maxLines = 1)
         }
         ProvideHoldOnDoubleTap(hold) {
@@ -506,6 +517,8 @@ private fun PlaceholderField(
                 visualTransformation = visualTransformation,
                 onTextLayout = { layout[0] = it },
                 modifier = Modifier.fillMaxWidth()
+                    .then(if (showPreview) Modifier.requiredHeight(0.dp).graphicsLayer { alpha = 0f } else Modifier)
+                    .focusRequester(fieldFocus)
                     .onGloballyPositioned { coords[0] = it }
                     .onFocusChanged { focused = it.isFocused }
                     .doubleTapHolds(value, onValueChange, hold),
@@ -901,6 +914,10 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                         }
                                     },
                                 visualTransformation = md,
+                                // Markdown tables show as a grid (like Lookup) until the paragraph is tapped.
+                                preview = if (markdownOn && !wholeNote && hasMarkdownTable(block.text)) {
+                                    { startEditing -> MarkdownTablePreview(block.text, bodyStyle15, c, startEditing) }
+                                } else null,
                             )
                         }
                     }

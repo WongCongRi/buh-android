@@ -119,8 +119,9 @@ fun LookupMarkdownView(content: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** A Markdown table as a grid (also used by notes, see NoteMarkdown.kt). */
 @Composable
-private fun MarkdownTable(t: Block.Table) {
+internal fun MarkdownTable(t: Block.Table) {
     val c = Buh.colors
     val shape = RoundedCornerShape(8.dp)
     fun align(a: LookupMarkdown.Align) = when (a) {

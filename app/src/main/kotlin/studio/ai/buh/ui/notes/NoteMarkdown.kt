@@ -18,7 +18,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.unit.dp
+import studio.ai.buh.logic.LookupMarkdown
 import studio.ai.buh.logic.MarkdownLive
+import studio.ai.buh.ui.components.plainClickable
+import studio.ai.buh.ui.lookup.MarkdownTable
 import studio.ai.buh.logic.MarkdownTables
 import studio.ai.buh.logic.MarkdownLive.LineKind
 import studio.ai.buh.logic.MarkdownLive.Segment
@@ -136,6 +141,59 @@ private fun padTables(styled: AnnotatedString, l: MarkdownTables.Layout): Annota
     // Added last so it wins over inline sizes (e.g. code's 0.9em), keeping every character the same width.
     val mono = SpanStyle(fontFamily = BuhFonts.mono, fontSize = 13.sp, letterSpacing = 0.sp)
     for (r in l.lines) addStyle(mono, l.toPadded(r.first), l.toPadded(r.last))
+}
+
+/** True when a Markdown paragraph holds a table (shown as a grid while not being edited). */
+fun hasMarkdownTable(text: String) = '|' in text && MarkdownTables.layout(text) != null
+
+/**
+ * A Markdown paragraph with tables, while it isn't being edited: text as the editor styles it, and each
+ * table as the same grid Lookup uses. [onTap] gets the raw offset to put the caret at (the end of the
+ * tapped part) when the paragraph is tapped to edit.
+ */
+@Composable
+fun MarkdownTablePreview(text: String, style: TextStyle, c: BuhColors, onTap: (Int) -> Unit) {
+    val parts = remember(text) { tableParts(text) }
+    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        for (part in parts) {
+            val tap = Modifier.plainClickable { onTap(part.end) }
+            val tables = if (part.table) LookupMarkdown.parse(part.text).filterIsInstance<LookupMarkdown.Block.Table>() else emptyList()
+            if (tables.isNotEmpty()) {
+                androidx.compose.foundation.layout.Column(tap, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    for (t in tables) MarkdownTable(t)
+                }
+            } else {
+                val shown = remember(part.text, c) {
+                    markdownAnnotated(MarkdownLive.project(part.text, 0, 0, false, true, glyphs = true).lines, c, preview = false)
+                }
+                Text(shown, style = style, modifier = tap.fillMaxWidth())
+            }
+        }
+    }
+}
+
+private data class TablePart(val text: String, val table: Boolean, val end: Int)
+
+/** Splits [text] into runs of table lines and the text between them (the joining newlines dropped). */
+private fun tableParts(text: String): List<TablePart> {
+    val lines = MarkdownTables.layout(text)?.lines ?: return listOf(TablePart(text, false, text.length))
+    val groups = mutableListOf<IntRange>()
+    for (r in lines) {
+        val last = groups.lastOrNull()
+        if (last != null && r.first == last.last + 1) groups[groups.lastIndex] = last.first..r.last else groups += r
+    }
+    val out = mutableListOf<TablePart>()
+    var cursor = 0
+    for (g in groups) {
+        if (g.first > cursor) {
+            val before = text.substring(cursor, g.first).removeSuffix("\n")
+            if (before.isNotEmpty() || g.first - cursor > 1) out += TablePart(before, false, cursor + before.length)
+        }
+        out += TablePart(text.substring(g.first, g.last), true, g.last)
+        cursor = g.last + 1
+    }
+    if (cursor < text.length) out += TablePart(text.substring(cursor), false, text.length)
+    return out
 }
 
 /** MarkdownPreviewText (single line): first non-blank line, syntax hidden, bullets as "•". */
