@@ -64,7 +64,10 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            // R8: shrinks, optimises and obfuscates the release build (rules in proguard-rules.pro).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             resValue("string", "app_name", "buh.")
             if (releaseKeystore != null) {
                 signingConfig = signingConfigs.getByName("release")
@@ -99,14 +102,12 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
-    implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
 
     // Cloud sync: Firebase Auth + Firestore (same project/database as the web app), Google sign-in.
