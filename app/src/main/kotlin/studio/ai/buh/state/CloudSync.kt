@@ -387,19 +387,29 @@ class CloudSync(
                 }
             }
         }
-        val next = HashMap<String, String>()
-        for (n in cloudNotes) next[n.id] = CloudModel.fingerprintNote(n)
-        for (id in uploadingNotes) noteFp[id]?.let { next[id] = it }
-        noteFp = next
-
+        // What was last uploaded or received per note: a local copy that no longer matches it has unsent edits.
+        val known = HashMap(noteFp)
+        val keptLocal = HashSet<String>()
         state.update { s ->
+            keptLocal.clear()
             val prevById = s.notes.associateBy { it.id }
-            val mergedCloud = cloudNotes.map { cn -> if (cn.id in pendingNote && prevById.containsKey(cn.id)) prevById.getValue(cn.id) else cn }
+            val mergedCloud = cloudNotes.map { cn ->
+                val local = prevById[cn.id]
+                val pending = cn.id in pendingNote || cn.id in uploadingNotes
+                CloudModel.mergeIncomingNote(local, cn, known[cn.id], pending).also { if (it === local) keptLocal += cn.id }
+            }
             val localExtra = s.notes.filter { ln ->
                 ln.id !in cloudIds && (ln.id in pendingNote || ln.id in uploadingNotes || !CloudModel.isNoteNonEmpty(ln))
             }
             s.copy(notes = localExtra + mergedCloud)
         }
+
+        // Kept local copies keep their last known fingerprint, so diffNotes still sees (and sends) the edit.
+        // Cloud notes joined back from split paragraphs keep the cloud's, so the joined version is sent once.
+        val next = HashMap<String, String>()
+        for (n in cloudNotes) next[n.id] = (if (n.id in keptLocal) known[n.id] else null) ?: CloudModel.fingerprintNote(n)
+        for (id in uploadingNotes) known[id]?.let { next[id] = it }
+        noteFp = next
     }
 
     private fun onTasks(uid: String, snap: QuerySnapshot) {

@@ -281,6 +281,18 @@ object CloudModel {
 
     fun fingerprintNote(note: NoteItem): String = toJson(notePayload(note, "u", "Work") - "ownerId")
 
+    /**
+     * A note from a cloud snapshot vs the copy here. The local copy is kept while it has changes that
+     * haven't been sent ([pending], or it no longer matches [lastKnownFp], the last version uploaded or
+     * received): a snapshot of an older write would otherwise undo the newest typing. Otherwise the cloud
+     * copy wins, with paragraphs split one block per line joined back (one blank line stays one).
+     */
+    fun mergeIncomingNote(local: NoteItem?, cloud: NoteItem, lastKnownFp: String?, pending: Boolean): NoteItem {
+        if (local != null && (pending || (lastKnownFp != null && fingerprintNote(local) != lastKnownFp))) return local
+        val joined = DriveNotes.mergeAdjacentParagraphs(cloud.blocks)
+        return if (joined.size == cloud.blocks.size) cloud else cloud.copy(blocks = joined)
+    }
+
     fun noteFromCloud(data: Map<String, Any?>, docId: String): NoteItem? {
         val id = str(data["id"])?.takeIf { it.isNotBlank() } ?: docId
         if (id.isEmpty()) return null
