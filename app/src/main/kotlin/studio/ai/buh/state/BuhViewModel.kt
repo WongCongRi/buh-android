@@ -37,6 +37,7 @@ import studio.ai.buh.BuildConfig
 import studio.ai.buh.logic.AccentColors
 import studio.ai.buh.logic.DateKeys
 import studio.ai.buh.logic.DateLabels
+import studio.ai.buh.logic.DriveNotes
 import studio.ai.buh.logic.ReminderSchedule
 import studio.ai.buh.notify.Notifications
 import studio.ai.buh.notify.ReminderBus
@@ -155,6 +156,8 @@ data class PendingGoogleDelete(val kind: GoogleItemKind, val id: String, val tit
 
 /** NotesScreen: `notes.find(selected) || notes[0]` */
 private val BLANK_LINES = Regex("\\n{2,}")
+private const val MIGRATIONS_PREFS = "buh-migrations"
+private const val BLANK_LINE_CLEANUP = "blankLineCleanupV1"
 
 val UiState.activeNote: NoteItem?
     get() = notes.firstOrNull { it.id == selectedNoteId } ?: notes.firstOrNull()
@@ -197,7 +200,34 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private val cloud = CloudSync(app, viewModelScope, _state)
+    private val cloud = CloudSync(app, viewModelScope, _state) { cleanUpBlankLinesOnce() }
+
+    /**
+     * One-time repair of blank lines multiplied by the old Drive read-back: at most one blank line in a
+     * row in every note. Runs after the cloud copies have arrived (or at start when signed out), so the
+     * first snapshot can't put the old text back; the cleaned notes then sync out as ordinary edits.
+     * The note open in the editor is left for the next launch.
+     */
+    private fun cleanUpBlankLinesOnce() {
+        val prefs = getApplication<Application>().getSharedPreferences(MIGRATIONS_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(BLANK_LINE_CLEANUP, false)) return
+        var skipped = false
+        _state.update { s ->
+            val editing = if (s.activeScreen == ScreenId.Notes) s.activeNote?.id else null
+            skipped = false
+            s.copy(
+                notes = s.notes.map { n ->
+                    val blocks = DriveNotes.collapseBlankLines(n.blocks)
+                    when {
+                        blocks === n.blocks -> n
+                        n.id == editing -> n.also { skipped = true }
+                        else -> n.copy(blocks = blocks)
+                    }
+                },
+            )
+        }
+        if (!skipped) prefs.edit().putBoolean(BLANK_LINE_CLEANUP, true).apply()
+    }
 
     /** Write the snapshot now and send pending cloud writes (called when the app goes to the background). */
     fun flushNow() {
@@ -464,6 +494,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         }
         // buh. Cloud: sign-in state, live listeners, and pushing local edits (100ms coalescing).
         cloud.start()
+        if (!cloud.hasUser()) cleanUpBlankLinesOnce()
         viewModelScope.launch {
             _state.debounce(100).collect { cloud.onStateChanged(it) }
         }
@@ -897,7 +928,7 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         val base = finalized.copy(
             notes = finalized.notes.map { n ->
                 if (n.id != id) n else {
-                    val merged = studio.ai.buh.logic.DriveNotes.mergeAdjacentParagraphs(n.blocks)
+                    val merged = DriveNotes.mergeAdjacentParagraphs(n.blocks)
                     if (merged.size == n.blocks.size) n else n.copy(blocks = merged)
                 }
             },

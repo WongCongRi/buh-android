@@ -28,6 +28,7 @@ import studio.ai.buh.model.ItemSource
 import studio.ai.buh.model.NoteItem
 import studio.ai.buh.model.TaskItem
 import studio.ai.buh.model.TimeFormat
+import studio.ai.buh.notify.DeviceLog
 import studio.ai.buh.state.writeAtomic
 import java.io.File
 import java.io.IOException
@@ -113,8 +114,13 @@ data class GoogleSyncMeta(
 @Serializable
 data class CreatedTask(val taskId: String, val listId: String, val listTitle: String)
 
+/**
+ * [echo]: our last upload as Docs exports it (normalized), null until the first export after an
+ * upload. Docs may store blank lines and spacing differently from what we sent; an export equal to
+ * the echo is still our own text, not an edit made in Docs.
+ */
 @Serializable
-data class NoteRemote(val fileId: String, val folderId: String, val key: String, val modifiedTime: String)
+data class NoteRemote(val fileId: String, val folderId: String, val key: String, val modifiedTime: String, val echo: String? = null)
 
 /**
  * Two-way Google Tasks + Calendar sync (port of the Google flows in the web App.tsx, made
@@ -661,6 +667,8 @@ object GoogleSync {
         ((this["parents"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull
 
     private fun blockId(i: Int) = "b-${System.currentTimeMillis()}-$i"
+    private fun lineCount(text: String) = if (text.isEmpty()) 0 else text.split("\n").size
+    private fun blankCount(text: String) = text.split("\n").count { it.isBlank() }
 
     /**
      * Each note is a Google Doc in "buh. Notes/<folder>", kept apart from everything else in
@@ -782,37 +790,55 @@ object GoogleSync {
                     title = doc.str("name") ?: "Untitled Note",
                     folder = folderName ?: current.noteFolders.firstOrNull() ?: "Work",
                     updatedAt = "Edited in Google Docs",
-                    blocks = DriveNotes.fromPlainText(text, emptyList(), ::blockId),
+                    blocks = DriveNotes.fromPlainText(DriveNotes.undoDocsBlankLines(text, null, ""), emptyList(), ::blockId),
                 )
                 imports += note
                 val foldersAfter = if (note.folder in current.noteFolders) current.noteFolders else current.noteFolders + note.folder
-                meta = meta.copy(noteBase = meta.noteBase + (noteId to NoteRemote(fileId, doc.parentId() ?: rootId, DriveNotes.pushKey(note, foldersAfter), modified)))
+                val link = NoteRemote(fileId, doc.parentId() ?: rootId, DriveNotes.pushKey(note, foldersAfter), modified, DriveNotes.normalizeExport(text))
+                meta = meta.copy(noteBase = meta.noteBase + (noteId to link))
                 continue
             }
             if (base.fileId != fileId || modified == base.modifiedTime || local == null) continue
             // An unsent edit here (or the note open in the editor) wins over the Docs edit.
             if (local.id == current.editingNoteId || DriveNotes.pushKey(local, current.noteFolders) != base.key) continue
             val text = api.exportText(fileId) ?: continue
-            // Docs bumps modifiedTime after our own upload too: an unchanged body and title change nothing
-            // here (re-parsing it could only lose formatting), only the stored modifiedTime.
-            if (DriveNotes.sameBody(text, local) && (doc.str("name") ?: local.title) == DriveNotes.docTitle(local)) {
-                meta = meta.copy(noteBase = meta.noteBase + (noteId to base.copy(modifiedTime = modified)))
+            val exported = DriveNotes.normalizeExport(text)
+            val sameTitle = (doc.str("name") ?: local.title) == DriveNotes.docTitle(local)
+            // Docs bumps modifiedTime after our own upload too. Its copy of our text (blank lines and spacing
+            // may differ) is remembered as the echo and changes nothing here; re-reading it as an edit is what
+            // made blank lines multiply. Later exports equal to the echo are still our text.
+            val ownText = if (base.echo == null) DriveNotes.sameBody(text, local) || DriveNotes.looselySame(text, local) else exported == base.echo
+            if (ownText && sameTitle) {
+                meta = meta.copy(noteBase = meta.noteBase + (noteId to base.copy(modifiedTime = modified, echo = base.echo ?: exported)))
                 continue
             }
+            val ours = DriveNotes.toPlainText(local)
+            val blocks = if (ownText) local.blocks
+            else DriveNotes.fromPlainText(DriveNotes.undoDocsBlankLines(text, base.echo, ours), local.blocks, ::blockId)
             val note = local.copy(
                 title = doc.str("name") ?: local.title,
                 // A Doc moved to another buh. folder in Drive moves the note; anything else keeps its folder.
                 folder = folderName?.takeIf { it in current.noteFolders && it != DriveNotes.resolveFolder(local.folder, current.noteFolders) }
                     ?: local.folder,
                 updatedAt = "Edited in Google Docs",
-                blocks = DriveNotes.fromPlainText(text, local.blocks, ::blockId),
+                blocks = blocks,
             )
+            if (!ownText) {
+                val after = DriveNotes.toPlainText(note)
+                DeviceLog.add(
+                    appContext, "Note updated from Google Docs",
+                    "${DriveNotes.docTitle(note)} · lines ${lineCount(ours)} → ${lineCount(after)} · blank ${blankCount(ours)} → ${blankCount(after)}",
+                    source = "app",
+                )
+            }
             updates[noteId] = note
             val newKey = DriveNotes.pushKey(note, current.noteFolders)
             // Still in a folder that isn't a buh. folder: keep the old key so it's moved back next run.
             val keptKey = if (folderName == DriveNotes.resolveFolder(note.folder, current.noteFolders)) newKey else base.key
             meta = meta.copy(
-                noteBase = meta.noteBase + (noteId to base.copy(folderId = doc.parentId() ?: base.folderId, key = keptKey, modifiedTime = modified)),
+                noteBase = meta.noteBase + (
+                    noteId to base.copy(folderId = doc.parentId() ?: base.folderId, key = keptKey, modifiedTime = modified, echo = exported)
+                    ),
             )
         }
         val remoteFileIds = docs.mapNotNullTo(HashSet()) { it.str("id") }

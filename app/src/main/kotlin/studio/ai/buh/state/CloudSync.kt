@@ -71,6 +71,8 @@ class CloudSync(
     private val app: Application,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<UiState>,
+    /** Called once per sign-in, after the first notes snapshot has been merged into [state]. */
+    private val onNotesHydrated: () -> Unit = {},
 ) {
     private val configured = BuildConfig.FIREBASE_CONFIGURED && FirebaseApp.getApps(app).isNotEmpty()
     private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
@@ -106,6 +108,7 @@ class CloudSync(
     private val pendingTaskSnap = HashMap<String, TaskItem>()
     private val pendingEvent = HashMap<String, Job>()
     private val pendingEventSnap = HashMap<String, CalendarEvent>()
+    private val inFlightEvents = HashSet<String>()
     private val pendingNote = HashMap<String, Job>()
     private val pendingNoteSnap = HashMap<String, NoteItem>()
     private var pendingPrefs: Job? = null
@@ -179,7 +182,7 @@ class CloudSync(
         pendingLookup.clear(); pendingLookupSnap.clear(); uploadingLookup.clear()
         hydratedLookup = false; lookupFp = HashMap()
         pendingTask.clear(); pendingTaskSnap.clear()
-        pendingEvent.clear(); pendingEventSnap.clear()
+        pendingEvent.clear(); pendingEventSnap.clear(); inFlightEvents.clear()
         pendingNote.clear(); pendingNoteSnap.clear()
         pendingPrefs?.cancel(); pendingPrefs = null; pendingPrefsPayload = null
         pendingNotePrefs?.cancel(); pendingNotePrefs = null
@@ -306,7 +309,9 @@ class CloudSync(
 
         state.update { s ->
             val prevById = s.lookupEntries.associateBy { it.id }
-            val mergedCloud = cloud.map { ce -> if (ce.id in pendingLookup && prevById.containsKey(ce.id)) prevById.getValue(ce.id) else ce }
+            val mergedCloud = cloud.map { ce ->
+                if ((ce.id in pendingLookup || ce.id in uploadingLookup) && prevById.containsKey(ce.id)) prevById.getValue(ce.id) else ce
+            }
             val localExtra = s.lookupEntries.filter { it.id !in cloudIds && (it.id in pendingLookup || it.id in uploadingLookup) }
             val merged = (mergedCloud + localExtra).sortedBy { Lookup.orderMsFromId(it.id) }.takeLast(Lookup.MAX_ENTRIES)
             val selected = s.lookupSelectedId?.takeIf { id -> merged.any { it.id == id } }
@@ -377,6 +382,7 @@ class CloudSync(
         status { it.copy(notes = cloudNotes.size, syncing = false, error = null) }
         markSynced()
 
+        val firstSnapshot = !hydratedNotes
         if (!hydratedNotes) {
             hydratedNotes = true
             val fallback = state.value.noteFolders.firstOrNull() ?: "Work"
@@ -413,7 +419,11 @@ class CloudSync(
         for (n in cloudNotes) next[n.id] = (if (n.id in keptLocal) known[n.id] else null) ?: CloudModel.fingerprintNote(n)
         for (id in uploadingNotes) known[id]?.let { next[id] = it }
         noteFp = next
+        if (firstSnapshot) onNotesHydrated()
     }
+
+    /** Signed in to buh. cloud (known at startup, before any snapshot arrives). */
+    fun hasUser(): Boolean = configured && auth.currentUser != null
 
     private fun onTasks(uid: String, snap: QuerySnapshot) {
         val cloudTasks = snap.documents
@@ -541,15 +551,18 @@ class CloudSync(
         val next = HashMap<String, String>()
         for (ce in cloudEvents) next[ce.id] = CloudModel.fingerprintEvent(ce)
         for (le in localOnly) next[le.id] = CloudModel.fingerprintEvent(le)
-        for (id in pendingEvent.keys) localNow.firstOrNull { it.id == id && it.source != ItemSource.Google }?.let { next[id] = CloudModel.fingerprintEvent(it) }
+        for (id in pendingEvent.keys + inFlightEvents) {
+            localNow.firstOrNull { it.id == id && it.source != ItemSource.Google }?.let { next[id] = CloudModel.fingerprintEvent(it) }
+        }
         eventFp = next
 
         val keepLocal = localOnly.map { it.id }.toSet()
         state.update { s ->
             val prevById = s.events.associateBy { it.id }
-            val mergedCloud = cloudEvents.map { ce -> if (ce.id in pendingEvent && prevById.containsKey(ce.id)) prevById.getValue(ce.id) else ce }
+            val busy = { id: String -> id in pendingEvent || id in inFlightEvents }
+            val mergedCloud = cloudEvents.map { ce -> if (busy(ce.id) && prevById.containsKey(ce.id)) prevById.getValue(ce.id) else ce }
             val localExtra = s.events.filter { le ->
-                le.source != ItemSource.Google && le.id !in cloudIds && (le.id in pendingEvent || le.id in keepLocal)
+                le.source != ItemSource.Google && le.id !in cloudIds && (busy(le.id) || le.id in keepLocal)
             }
             val google = s.events.filter { it.source == ItemSource.Google }
             s.copy(events = localExtra + mergedCloud + google)
@@ -670,12 +683,15 @@ class CloudSync(
             eventFp.remove(ev.id)
             return
         }
+        inFlightEvents += ev.id
         try {
             upsertEvent(uid, ev)
             markSynced()
         } catch (e: Exception) {
             eventFp.remove(ev.id)
             onError(e)
+        } finally {
+            inFlightEvents -= ev.id
         }
     }
 
@@ -714,12 +730,17 @@ class CloudSync(
             noteFp.remove(note.id)
             return
         }
+        // Still pending until the write lands: a snapshot during upsert()'s read would otherwise put the
+        // older cloud copy back over this text.
+        uploadingNotes += note.id
         try {
             upsertNote(uid, note, fallback)
             markSynced()
         } catch (e: Exception) {
             noteFp.remove(note.id)
             onError(e)
+        } finally {
+            uploadingNotes -= note.id
         }
     }
 
@@ -797,12 +818,15 @@ class CloudSync(
             lookupFp.remove(e.id)
             return
         }
+        uploadingLookup += e.id
         try {
             upsertLookup(uid, e)
             markSynced()
         } catch (ex: Exception) {
             lookupFp.remove(e.id)
             onError(ex)
+        } finally {
+            uploadingLookup -= e.id
         }
     }
 

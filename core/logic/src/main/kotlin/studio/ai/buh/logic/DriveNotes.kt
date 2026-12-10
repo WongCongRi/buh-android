@@ -47,6 +47,103 @@ object DriveNotes {
     /** The exported Doc text is what was uploaded for [note] (Docs adds a BOM, CRLF and trailing newlines). */
     fun sameBody(exported: String, note: NoteItem) = normalize(exported) == normalize(toPlainText(note))
 
+    /**
+     * Docs' plain-text export in a comparable form: no BOM, `\n` line ends (also for Docs' soft
+     * breaks), plain spaces for NBSP, no trailing spaces, no trailing newlines.
+     */
+    fun normalizeExport(raw: String): String =
+        normalize(raw.replace('\u000b', '\n').replace(' ', ' ')).split("\n").joinToString("\n") { it.trimEnd() }
+
+    private fun nonBlankLines(text: String) = normalizeExport(text).split("\n").filter { it.isNotEmpty() }
+
+    /**
+     * Docs' copy of our own upload: the same lines, whatever Docs did to blank lines and spacing.
+     * Used for the first export after an upload, so a Docs quirk is never read back as an edit.
+     */
+    fun looselySame(exported: String, note: NoteItem) = nonBlankLines(exported) == nonBlankLines(toPlainText(note))
+
+    private val BLANK_RUNS = Regex("\n{3,}")
+
+    /**
+     * The text of a real Docs edit, without Docs' blank-line changes. Lines kept from [echo] (Docs'
+     * copy of our upload) get the blank lines they have in [ours] (what we uploaded). Other gaps are
+     * translated the way Docs changed ours (e.g. doubled), and otherwise, or without an echo, a run
+     * of blank lines becomes one.
+     */
+    fun undoDocsBlankLines(exported: String, echo: String?, ours: String): String {
+        val x = normalizeExport(exported)
+        val collapsed = x.replace(BLANK_RUNS, "\n\n")
+        if (echo == null) return collapsed
+        val (eLines, eGaps) = gaps(normalizeExport(echo))
+        val (oLines, oGaps) = gaps(normalizeExport(ours))
+        if (eLines != oLines) return collapsed
+        val (xLines, xGaps) = gaps(x)
+        if (eLines.size.toLong() * xLines.size > 4_000_000L) return collapsed
+        // How Docs turned our gaps into its own (Docs gap -> ours).
+        val docsGap = HashMap<Int, Int>()
+        for (i in eGaps.indices) docsGap.putIfAbsent(eGaps[i], oGaps[i])
+        val match = lcsMatch(eLines, xLines) // x line index -> echo line index, or -1
+        val out = StringBuilder()
+        for (i in xLines.indices) {
+            // Gap before line i: ours where the line and the one before it are both unchanged.
+            val sameAsOurs = match[i] >= 0 && (if (i == 0) match[i] == 0 else match[i - 1] >= 0 && match[i] == match[i - 1] + 1)
+            val blanks = if (sameAsOurs) oGaps[match[i]] else docsGap[xGaps[i]] ?: minOf(xGaps[i], 1)
+            if (i > 0) out.append('\n')
+            repeat(blanks) { out.append('\n') }
+            out.append(xLines[i])
+        }
+        return out.toString()
+    }
+
+    /** Non-blank lines, and the number of blank lines before each. */
+    private fun gaps(text: String): Pair<List<String>, IntArray> {
+        val lines = ArrayList<String>()
+        val before = ArrayList<Int>()
+        var blank = 0
+        for (l in text.split("\n")) {
+            if (l.isEmpty()) blank++ else { lines += l; before += blank; blank = 0 }
+        }
+        return lines to before.toIntArray()
+    }
+
+    /** Longest common subsequence of [a] and [b]: for each index of [b], the [a] index it matches, or -1. */
+    private fun lcsMatch(a: List<String>, b: List<String>): IntArray {
+        val n = a.size
+        val m = b.size
+        val dp = Array(n + 1) { IntArray(m + 1) }
+        for (i in n - 1 downTo 0) for (j in m - 1 downTo 0) {
+            dp[i][j] = if (a[i] == b[j]) dp[i + 1][j + 1] + 1 else maxOf(dp[i + 1][j], dp[i][j + 1])
+        }
+        val out = IntArray(m) { -1 }
+        var i = 0
+        var j = 0
+        while (i < n && j < m) {
+            when {
+                a[i] == b[j] -> { out[j] = i; i++; j++ }
+                dp[i + 1][j] >= dp[i][j + 1] -> i++
+                else -> j++
+            }
+        }
+        return out
+    }
+
+    /**
+     * One-time cleanup of blank lines multiplied by earlier syncs: neighbouring paragraphs joined,
+     * then at most one blank line in a row and at most one trailing line break in each paragraph.
+     * Returns [blocks] itself when nothing changes.
+     */
+    fun collapseBlankLines(blocks: List<NoteBlock>): List<NoteBlock> {
+        val merged = mergeAdjacentParagraphs(blocks)
+        var changed = merged.size != blocks.size
+        val out = merged.map { b ->
+            if (b.type != NoteBlockType.Paragraph) return@map b
+            var t = b.text.replace("\r\n", "\n").replace(BLANK_RUNS, "\n\n")
+            if (t.endsWith("\n\n")) t = t.trimEnd('\n') + "\n"
+            if (t == b.text) b else b.copy(text = t).also { changed = true }
+        }
+        return if (changed) out else blocks
+    }
+
     private val CHECK_ASCII = Regex("^\\[( |x|X)]\\s?")
 
     private fun isRowLine(line: String) = line.startsWith(BULLET) || line.startsWith(UNCHECKED) || line.startsWith(CHECKED)

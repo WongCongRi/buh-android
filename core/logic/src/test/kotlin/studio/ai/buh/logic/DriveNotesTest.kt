@@ -1,6 +1,8 @@
 package studio.ai.buh.logic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import studio.ai.buh.model.NoteBlock
@@ -80,6 +82,42 @@ class DriveNotesTest {
         assertEquals(listOf(NoteBlock("a", NoteBlockType.Paragraph, "P - Person\n\nOther Objects"), split[3]), merged)
         // Same Doc text either way, so nothing is re-uploaded.
         assertEquals(DriveNotes.toPlainText(note.copy(blocks = split)), DriveNotes.toPlainText(note.copy(blocks = merged)))
+    }
+
+    @Test
+    fun docsSpacingChangesAreNotAnEdit() {
+        val n = note.copy(blocks = listOf(NoteBlock("p", NoteBlockType.Paragraph, "P - Person\n\nOther Objects\nLast")))
+        // BOM, CRLF, NBSP, trailing spaces, doubled or added blank lines: still our own upload.
+        assertTrue(DriveNotes.looselySame("﻿P - Person  \r\n\r\n\r\nOther Objects\r\n\r\nLast\r\n", n))
+        assertFalse(DriveNotes.looselySame("P - Person\n\nOther Objects\nLast word", n))
+    }
+
+    @Test
+    fun aRealDocsEditKeepsOurBlankLines() {
+        val ours = "Intro\n\nA\nB\n\n\nC"
+        val echo = "Intro\n\n\n\nA\n\nB\n\n\n\n\n\nC" // Docs doubled every gap
+        // Edited in Docs: "B" changed, a line added at the end with Docs-style spacing.
+        val exported = "Intro\r\n\r\n\r\n\r\nA\r\n\r\nB2\r\n\r\n\r\n\r\n\r\n\r\nC\r\n\r\n\r\nNew"
+        assertEquals("Intro\n\nA\nB2\n\n\nC\n\nNew", DriveNotes.undoDocsBlankLines(exported, echo, ours))
+        // Unchanged lines keep exactly our gaps.
+        assertEquals(ours, DriveNotes.undoDocsBlankLines(echo, echo, ours))
+        // Without an echo: runs of blank lines become one.
+        assertEquals("a\n\nb\nc", DriveNotes.undoDocsBlankLines("a\n\n\n\nb\nc", null, "a\n\nb\nc"))
+    }
+
+    @Test
+    fun collapseBlankLinesCleansOnce() {
+        val blocks = listOf(
+            NoteBlock("a", NoteBlockType.Paragraph, "x\n\n\n\ny\n\n"),
+            NoteBlock("b", NoteBlockType.Paragraph, ""),
+            NoteBlock("c", NoteBlockType.Bullet, "keep\n\n\nme"),
+        )
+        assertEquals(
+            listOf(NoteBlock("a", NoteBlockType.Paragraph, "x\n\ny\n"), blocks[2]),
+            DriveNotes.collapseBlankLines(blocks),
+        )
+        val clean = listOf(NoteBlock("a", NoteBlockType.Paragraph, "x\n\ny"), blocks[2])
+        assertSame(clean, DriveNotes.collapseBlankLines(clean))
     }
 
     @Test
