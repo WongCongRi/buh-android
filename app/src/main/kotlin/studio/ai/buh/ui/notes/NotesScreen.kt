@@ -83,6 +83,7 @@ import studio.ai.buh.logic.Ids
 import studio.ai.buh.model.NoteBlock
 import studio.ai.buh.model.NoteBlockType
 import studio.ai.buh.model.NoteItem
+import studio.ai.buh.notify.DeviceLog
 import studio.ai.buh.state.UiState
 import studio.ai.buh.state.activeNote
 import studio.ai.buh.ui.components.Chip
@@ -437,6 +438,9 @@ private class CaretScroller(val scroll: ScrollState) {
 /** About how long Android's keyboard takes to slide in. */
 private const val KEYBOARD_SLIDE_MS = 280
 
+/** How long after a tap on a table note a caret moved by something else is put back. */
+private const val TAP_CARET_HOLD_MS = 700L
+
 /**
  * While the keyboard slides in, the editor shrinks a little each frame; this fills the part it hasn't
  * shrunk yet, so the scroll to the caret (done once, up front) isn't cut short and nothing moves after.
@@ -468,6 +472,13 @@ private fun PlaceholderField(
 ) {
     // Window y of the tap that switched [preview] to editing: the caret's line is scrolled to sit there.
     val tapAnchor = remember { arrayOfNulls<Float>(1) }
+    // Caret asked for by that tap, the text then, and when: anything moving the caret straight after
+    // (focus, the keyboard connecting) is put back, and logged so it can be tracked down.
+    val tapCaret = remember { arrayOfNulls<Pair<Int, String>>(1) }
+    val tapTime = remember { LongArray(1) }
+    val tapCorrections = remember { IntArray(1) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val latestOnChange by androidx.compose.runtime.rememberUpdatedState(onValueChange)
     val hold = remember { HoldOnDoubleTap() }
     // Keep the caret (not the whole field) in view: after typing, moving it, and once the keyboard is up.
     val scroller = LocalCaretScroller.current
@@ -496,7 +507,24 @@ private fun PlaceholderField(
     }
     // Typing or moving the caret: follow it as soon as the new text is laid out.
     LaunchedEffect(focused, value.text, value.selection) {
-        if (!focused || scroller == null) return@LaunchedEffect
+        if (!focused) return@LaunchedEffect
+        val tapped = tapCaret[0]
+        if (tapped != null) {
+            val (want, textThen) = tapped
+            if (android.os.SystemClock.uptimeMillis() - tapTime[0] > TAP_CARET_HOLD_MS || value.text != textThen) {
+                tapCaret[0] = null
+            } else if (value.selection != TextRange(want)) {
+                if (tapCorrections[0]++ == 0) {
+                    DeviceLog.add(
+                        context, "Table note caret moved after tap",
+                        "wanted $want, got ${value.selection.start}–${value.selection.end} · length ${value.text.length}", source = "app",
+                    )
+                }
+                latestOnChange(value.copy(selection = TextRange(want)))
+                return@LaunchedEffect
+            }
+        }
+        if (scroller == null) return@LaunchedEffect
         withFrameNanos { }
         val anchor = tapAnchor[0]
         if (anchor != null) {
@@ -504,7 +532,8 @@ private fun PlaceholderField(
             // keep the tapped line where the finger was instead of jumping.
             withFrameNanos { }
             tapAnchor[0] = null
-            caretRect()?.let { (c, r) -> if (c.isAttached) scroller.scroll.scrollBy(c.localToWindow(Offset(0f, r.center.y)).y - anchor) }
+            val moved = caretRect()?.let { (c, r) -> if (c.isAttached) scroller.scroll.scrollBy(c.localToWindow(Offset(0f, r.center.y)).y - anchor) else null }
+            DeviceLog.add(context, "Table note tapped", "caret ${value.selection.start} of ${value.text.length} · scrolled ${moved?.toInt()} px", source = "app")
             withFrameNanos { }
         }
         val (c, r) = caretRect() ?: return@LaunchedEffect
@@ -517,8 +546,12 @@ private fun PlaceholderField(
     Box(modifier) {
         if (showPreview) {
             preview!!.invoke { pos, windowY ->
+                val caret = pos.coerceIn(0, value.text.length)
                 tapAnchor[0] = windowY
-                onValueChange(value.copy(selection = TextRange(pos.coerceIn(0, value.text.length))))
+                tapCaret[0] = caret to value.text
+                tapTime[0] = android.os.SystemClock.uptimeMillis()
+                tapCorrections[0] = 0
+                onValueChange(value.copy(selection = TextRange(caret)))
                 runCatching { fieldFocus.requestFocus() }
             }
         } else if (value.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -585,6 +618,7 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
     val caretScroller = remember(editorScroll) { CaretScroller(editorScroll) }
     /** Text this editor last sent per block: until the note state catches up, the field keeps its own value (and caret). */
     val sent = remember { mutableMapOf<String, String>() }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun requester(id: String) = requesters.getOrPut(id) { FocusRequester() }
     fun valueOf(b: NoteBlock): TextFieldValue {
@@ -840,6 +874,15 @@ private fun EditorBody(note: NoteItem, folders: List<String>, showBack: Boolean,
                                 fields[block.id] = nv
                                 activeBlockId = block.id
                                 if (nv.text != block.text) {
+                                    val added = nv.text.count { it == '\n' } - block.text.count { it == '\n' }
+                                    if (added >= 2) {
+                                        DeviceLog.add(
+                                            context, "Editor added $added line breaks at once",
+                                            "${note.title.ifBlank { UNTITLED }.take(40)} · length ${block.text.length} → ${nv.text.length} · " +
+                                                "caret ${v.selection.start} → ${nv.selection.start}" + if (focusedBlockId == block.id) "" else " · not focused",
+                                            source = "app",
+                                        )
+                                    }
                                     sent[block.id] = nv.text
                                     updateBlock(block.id) { it.copy(text = nv.text) }
                                 }

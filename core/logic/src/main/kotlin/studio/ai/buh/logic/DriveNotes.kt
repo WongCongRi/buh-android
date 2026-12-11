@@ -42,7 +42,10 @@ object DriveNotes {
         }
     }
 
-    private fun normalize(raw: String) = raw.removePrefix("﻿").replace("\r\n", "\n").replace("\r", "\n").trimEnd('\n', ' ')
+    /** Blank lines in a note's text (for the device log: where extra blank lines come from). */
+    fun blankLines(note: NoteItem): Int = toPlainText(note).split("\n").count { it.isBlank() }
+
+    private fun normalize(raw: String) =raw.removePrefix("﻿").replace("\r\n", "\n").replace("\r", "\n").trimEnd('\n', ' ')
 
     /** The exported Doc text is what was uploaded for [note] (Docs adds a BOM, CRLF and trailing newlines). */
     fun sameBody(exported: String, note: NoteItem) = normalize(exported) == normalize(toPlainText(note))

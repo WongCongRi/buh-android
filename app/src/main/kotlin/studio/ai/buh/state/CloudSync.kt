@@ -30,6 +30,8 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.json.Json
 import studio.ai.buh.BuildConfig
 import studio.ai.buh.logic.CloudModel
+import studio.ai.buh.logic.DriveNotes
+import studio.ai.buh.notify.DeviceLog
 import studio.ai.buh.logic.Lookup
 import studio.ai.buh.model.LookupEntry
 import studio.ai.buh.logic.TaskMerge
@@ -399,19 +401,33 @@ class CloudSync(
         // What was last uploaded or received per note: a local copy that no longer matches it has unsent edits.
         val known = HashMap(noteFp)
         val keptLocal = HashSet<String>()
+        val blankChanges = ArrayList<String>()
         state.update { s ->
             keptLocal.clear()
+            blankChanges.clear()
             val prevById = s.notes.associateBy { it.id }
             val mergedCloud = cloudNotes.map { cn ->
                 val local = prevById[cn.id]
                 val pending = cn.id in pendingNote || cn.id in uploadingNotes
-                CloudModel.mergeIncomingNote(local, cn, known[cn.id], pending).also { if (it === local) keptLocal += cn.id }
+                CloudModel.mergeIncomingNote(local, cn, known[cn.id], pending).also {
+                    if (it === local) keptLocal += cn.id
+                    else if (local != null) {
+                        val before = DriveNotes.blankLines(local)
+                        val after = DriveNotes.blankLines(it)
+                        if (after != before) {
+                            blankChanges += "${local.title.ifBlank { "Untitled" }.take(40)} · blank $before → $after · " +
+                                "blocks ${local.blocks.size} → ${it.blocks.size}" + if (it !== cn) " (joined)" else ""
+                        }
+                    }
+                }
             }
             val localExtra = s.notes.filter { ln ->
                 ln.id !in cloudIds && (ln.id in pendingNote || ln.id in uploadingNotes || !CloudModel.isNoteNonEmpty(ln))
             }
             s.copy(notes = localExtra + mergedCloud)
         }
+        // Where extra blank lines come from: a cloud copy (another device, or our own older write) replacing the one here.
+        for (line in blankChanges) DeviceLog.add(app, "Note blank lines changed by cloud copy", line, source = "app")
 
         // Kept local copies keep their last known fingerprint, so diffNotes still sees (and sends) the edit.
         // Cloud notes joined back from split paragraphs keep the cloud's, so the joined version is sent once.

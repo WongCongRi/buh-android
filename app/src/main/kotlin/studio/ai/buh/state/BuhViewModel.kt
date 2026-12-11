@@ -39,6 +39,7 @@ import studio.ai.buh.logic.DateKeys
 import studio.ai.buh.logic.DateLabels
 import studio.ai.buh.logic.DriveNotes
 import studio.ai.buh.logic.ReminderSchedule
+import studio.ai.buh.notify.DeviceLog
 import studio.ai.buh.notify.Notifications
 import studio.ai.buh.notify.ReminderBus
 import studio.ai.buh.notify.ReminderEvent
@@ -212,20 +213,23 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
         val prefs = getApplication<Application>().getSharedPreferences(MIGRATIONS_PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(BLANK_LINE_CLEANUP, false)) return
         var skipped = false
+        var cleaned = 0
         _state.update { s ->
             val editing = if (s.activeScreen == ScreenId.Notes) s.activeNote?.id else null
             skipped = false
+            cleaned = 0
             s.copy(
                 notes = s.notes.map { n ->
                     val blocks = DriveNotes.collapseBlankLines(n.blocks)
                     when {
                         blocks === n.blocks -> n
                         n.id == editing -> n.also { skipped = true }
-                        else -> n.copy(blocks = blocks)
+                        else -> n.copy(blocks = blocks).also { cleaned++ }
                     }
                 },
             )
         }
+        if (cleaned > 0) logNoteChange("Blank lines cleaned up", "$cleaned notes" + if (skipped) " (open note left for later)" else "")
         if (!skipped) prefs.edit().putBoolean(BLANK_LINE_CLEANUP, true).apply()
     }
 
@@ -921,7 +925,17 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Open a note in the editor (list tap, search result, or pinned note on Overview). */
-    fun openNote(id: String, returnTo: ScreenId?) = _state.update { s ->
+    fun openNote(id: String, returnTo: ScreenId?) {
+        var joined: String? = null
+        _state.update { s -> openNoteIn(s, id, returnTo) { joined = it } }
+        joined?.let { logNoteChange("Note paragraphs joined on open", it) }
+    }
+
+    /** A line in the device log about a note's text changing without typing (finding where blank lines come from). */
+    fun logNoteChange(message: String, detail: String) =
+        DeviceLog.add(getApplication(), message, detail, source = "app")
+
+    private fun openNoteIn(s: UiState, id: String, returnTo: ScreenId?, onJoined: (String) -> Unit): UiState {
         val prev = s.activeNote?.id
         val finalized = if (prev != null && prev != id) finalizeNote(s, prev) else s
         // Notes split into one block per line by an older Drive import: join neighbouring paragraphs back.
@@ -929,11 +943,13 @@ class BuhViewModel(app: Application) : AndroidViewModel(app) {
             notes = finalized.notes.map { n ->
                 if (n.id != id) n else {
                     val merged = DriveNotes.mergeAdjacentParagraphs(n.blocks)
-                    if (merged.size == n.blocks.size) n else n.copy(blocks = merged)
+                    if (merged.size == n.blocks.size) n else n.copy(blocks = merged).also {
+                        onJoined("${n.title.ifBlank { "Untitled" }.take(40)} · blocks ${n.blocks.size} → ${merged.size} · blank ${DriveNotes.blankLines(n)} → ${DriveNotes.blankLines(it)}")
+                    }
                 }
             },
         )
-        base.copy(
+        return base.copy(
             activeScreen = ScreenId.Notes,
             selectedNoteId = id,
             noteEditing = true,
